@@ -5,8 +5,10 @@ main.py importing a missing module. One file, no dependencies: long
 polling via urllib, SQLite for XP/warns/reports.
 
 Env: BOT_TOKEN, OWNER_ID required. Optional: DATABASE_PATH, MAIN_GROUP_URL,
-ADMIN_LOG_CHAT_ID, BAD_WORDS, RAID_WARN_JOINS, RAID_JOINS, RAID_WINDOW_SECONDS,
-CAPTCHA_SECONDS, NEW_MEMBER_LINK_HOURS, BACKUP_DIR, BACKUP_KEEP, BACKUP_INTERVAL_HOURS.
+ADMIN_LOG_CHAT_ID, BAD_WORDS, BOT_USERNAME, RAID_WARN_JOINS, RAID_JOINS,
+RAID_WINDOW_SECONDS, RAID_MODE_SECONDS, CAPTCHA_SECONDS, NEW_MEMBER_LINK_HOURS,
+BACKUP_DIR, BACKUP_KEEP, BACKUP_INTERVAL_HOURS, WELCOME_BANNER, BOT_PROFILE_PHOTO
+(legacy aliases WELCOME_PHOTO_URL / PROFILE_PHOTO_URL bhi chalte hain).
 Secrets live only in host env vars - never in chat or GitHub.
 """
 import base64, difflib, glob, hashlib, json, os, random, re, sqlite3, time, urllib.request, urllib.error, uuid
@@ -17,7 +19,10 @@ except Exception:  # assets optional - text fallback everywhere
 from collections import defaultdict, deque
 
 TOKEN = os.environ.get("BOT_TOKEN", "")
-OWNER_ID = int(os.environ.get("OWNER_ID", "0") or 0)
+try:
+    OWNER_ID = int(os.environ.get("OWNER_ID", "0") or 0)
+except ValueError:
+    OWNER_ID = 0  # galat OWNER_ID = owner commands band, bot crash nahi
 DB_PATH = os.environ.get("DATABASE_PATH", "aniworld.sqlite3")
 MAIN_GROUP_URL = os.environ.get("MAIN_GROUP_URL", "")
 ADMIN_LOG_CHAT_ID = os.environ.get("ADMIN_LOG_CHAT_ID", "")
@@ -158,6 +163,9 @@ FULL_PERMS={"can_send_messages":True,"can_send_audios":True,"can_send_documents"
 
 # ---------- db ----------
 def db():
+    parent = os.path.dirname(os.path.abspath(DB_PATH)) if DB_PATH != ":memory:" else ""
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.execute("CREATE TABLE IF NOT EXISTS xp(user_id INTEGER PRIMARY KEY, xp INTEGER DEFAULT 0, name TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS warns(chat_id INTEGER, user_id INTEGER, count INTEGER DEFAULT 0, PRIMARY KEY(chat_id,user_id))")
@@ -316,6 +324,8 @@ def join_giveaway(conn, gid, user):
     conn.execute("INSERT OR IGNORE INTO giveaway_entries(giveaway_id,user_id,name) VALUES(?,?,?)",
                  (gid,user.get("id"),user.get("first_name","shinobi"))); conn.commit(); return True
 def draw_giveaway(conn, gid):
+    g=conn.execute("SELECT status FROM giveaways WHERE id=?",(gid,)).fetchone()
+    if not g or g[0]!="open": return None  # already drawn = winner fix, dobara draw nahi
     entries=conn.execute("SELECT user_id,name FROM giveaway_entries WHERE giveaway_id=?",(gid,)).fetchall()
     if not entries: return None
     winner=random.choice(entries)
@@ -487,7 +497,8 @@ def log_admin(text, conn=None, chat_id=0, actor=0, target=0, action="log"):
     if conn is not None:
         record_audit(conn, chat_id, actor, target, action, text[:500])
     if ADMIN_LOG_CHAT_ID:
-        send(int(ADMIN_LOG_CHAT_ID), "🛡️ "+text)
+        try: send(int(ADMIN_LOG_CHAT_ID), "🛡️ "+text)
+        except ValueError: pass  # galat chat id set hai, audit table mein log ho gaya
 
 def send_document(chat_id, path, caption=""):
     with open(path, "rb") as f: data = f.read()
@@ -833,7 +844,11 @@ def handle(msg, conn, edited=False):
             if get_setting(conn,chat_id,"welcome")=="on":
                 send_banner(chat_id, welcome_text(conn,chat_id,m,chat))
     if (chat_id, uid) in pending_captcha and text.strip().isdigit():
-        ans,expiry=pending_captcha.pop((chat_id, uid))
+        ans,expiry=pending_captcha[(chat_id, uid)]
+        if int(text.strip()) != ans and time.time()<=expiry:
+            send(chat_id, "❌ Galat jawab, dobara try karo — ya ✅ button dabao.")
+            return
+        pending_captcha.pop((chat_id, uid),None)
         if int(text.strip()) == ans and time.time()<=expiry:
             upsert_member(conn,chat_id,user,verified=True)
             api("restrictChatMember",chat_id=chat_id,user_id=uid,permissions=FULL_PERMS)
@@ -886,7 +901,7 @@ def handle(msg, conn, edited=False):
         send(chat_id, f"XP: {xp} · Rank: {rank_for_xp(xp)}")
     elif cmd == "/top":
         rows = conn.execute("SELECT name,xp FROM xp ORDER BY xp DESC LIMIT 10").fetchall()
-        send(chat_id, "🏆 Ani World Top\n" + "\n".join(f"{i+1}. {n or 'shinobi'} — {x} XP ({rank_for_xp(x)})" for i, (n, x) in enumerate(rows)) or "Abhi koi XP nahi.")
+        send(chat_id, "🏆 Ani World Top\n" + "\n".join(f"{i+1}. {n or 'shinobi'} — {x} XP ({rank_for_xp(x)})" for i, (n, x) in enumerate(rows)) if rows else "🏆 Abhi koi XP nahi — group mein chat karo!")
     elif cmd == "/anime":
         send(chat_id, anime_search(" ".join(args)) if args else "Use: /anime naruto")
     elif cmd == "/report":
@@ -1108,7 +1123,8 @@ def handle(msg, conn, edited=False):
             send(chat_id, "Admin only (group mein)."); return
         if cmd == "/purge":
             if reply.get("message_id"):
-                for mid in range(reply["message_id"], msg["message_id"] + 1):
+                start=max(reply["message_id"], msg["message_id"]-99)  # ek baar mein max 100
+                for mid in range(start, msg["message_id"] + 1):
                     api("deleteMessage", chat_id=chat_id, message_id=mid)
             return
         if not target:
@@ -1140,7 +1156,7 @@ def handle(msg, conn, edited=False):
                 send(chat_id,f"⛔ {format_duration(secs)} ke liye banned.")
         elif cmd == "/unmute":
             api("restrictChatMember", chat_id=chat_id, user_id=target,
-                permissions={"can_send_messages": True, "can_send_photos": True, "can_send_videos": True})
+                permissions=FULL_PERMS)
             send(chat_id, "🔊 Unmuted.")
         elif cmd == "/ban":
             api("banChatMember", chat_id=chat_id, user_id=target); send(chat_id, "⛔ Banned.")

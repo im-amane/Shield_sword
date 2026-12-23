@@ -1,81 +1,177 @@
 # Sentinel🛡️剣 · Ani World Security & Management
 
-Ani World's Telegram group protection + community bot. Description for GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks and anime bot (Python, stdlib only)`
+Ani World ka Telegram group protection + community bot. Ek hi stdlib-only
+`main.py` — kuch install nahi karna, koi bhi free host chalega (Python 3.10+).
+GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks and anime bot (Python, stdlib only)`
 
-> Rebuilt 2026-12-23: the old `app/` package had been deleted from the repo, leaving `main.py` importing a missing module. This rebuild is one stdlib-only `main.py` — nothing to install, runs on any free host.
+> Rebuilt 2026-12-23: purana `app/` package repo se delete ho gaya tha, isliye
+> `main.py` missing module import kar raha tha. Ab bot ek file mein hai;
+> `app/main.py` sirf Railway start wrapper hai (`python -m app.main`).
 
 ## Features
-- **Bot profile info auto-set on startup**: name, about/description, short description and the full
-  Telegram command menu (`setMyName`/`setMyDescription`/`setMyShortDescription`/`setMyCommands`
-  for default, private, group and admin scopes) — 31 commands
-- **Help menu**: `/help`/`/commands` full list grouped (everyone/admin/owner) with inline buttons
-  (Rules/About/Top/My Photo/All Commands); `/about`/`/info` bot information with logo photo;
-  unknown commands get a reply with a closest-match suggestion (other bots' commands ignored)
-- **Photos**: welcome banner photo for new members and `/start` (embedded Ani World banner,
-  override with `WELCOME_BANNER`), logo photo on `/about` (override `BOT_PROFILE_PHOTO`),
-  member profile photo on `/photo`/`/profile`/`/dp`, `/id` and `/member` (reply to see theirs);
-  photo fail/no profile photo = text fallback. All bot replies are threaded reply messages.
-  Note: a bot's own profile picture can only be set via BotFather (`/setuserpic`) — use
-  `assets/logo.jpg`; the Bot API cannot change it.
-- Welcome + arithmetic CAPTCHA for new members
-- `/rules` Ani World rules, `/report` (reply) → owner + admin log chat
-- XP per message, ranks Genin → Chunin → Jonin → Hokage, `/rank`, `/top`
-- `/anime <name>` via AniList (no API key)
-- `/id` shows Chat ID + User ID (copyable) — this replaces PR #32, whose photo-caption code no longer exists on main; close PR #32 after this lands
-- Moderation (admin, reply-to-target): `/warn` (3 = 1h mute) `/unwarn` `/mute` `/unmute` `/ban` `/kick` `/unban` `/purge`
-- **Raid guard**: join-velocity warning to owner, raid mode auto-on (new members text-only + CAPTCHA), unauthorised bots kicked, `/raidmode on|off|status`
-- **Automated guard** (no admin needed): link/bad-word/mention/caps/duplicate/flood/new-member-promo detection, edited messages checked too, escalating strikes warn → 10m mute → 1h mute → ban
-- **Member details**: every member recorded (join/last-seen/message count/status/verified), `/member` (reply), admin `/members`
-- **Admin log**: every guard/mod/report action in audit table + optional `ADMIN_LOG_CHAT_ID` channel, admin `/logs`
-- **Backup**: consistent SQLite snapshot (integrity-checked, rotation), auto every `BACKUP_INTERVAL_HOURS`, owner `/backup` sends file to owner DM
-- Per-chat `/settings`, `/antilink on|off`, `/captcha on|off`; CAPTCHA timeout = kick (can rejoin)
-- Owner `/panel` with member/report counts
-- SQLite storage (XP, warns, reports)
+- **Short inline menu**: `/start`/`/help` par 8 button (2 per row: Rules/Profile,
+  Top XP/Anime, Notes/Reminder, Admin/About) + **➕ Add me to your group** button.
+  Submenu wahi message edit karta hai, har page par **🏠 Home** back button.
+  Admin submenu: Settings (tap = on/off), Locks, Members, Logs, Raid Mode.
+  About → 🛡️ Protection page. `/commands` = compact naam-only list.
+- **Bot profile auto-set on startup**: name, about/description, short description
+  aur poora command menu (64 commands, default/private/group/admin scopes).
+  Note: bot ki apni profile photo sirf BotFather se lagti hai (`/setuserpic`);
+  Bot API se nahi badalti. Logo `assets_data.py` mein embedded hai — file chahiye to:
+  `python3 -c "import assets_data,base64;open('logo.jpg','wb').write(base64.b64decode(assets_data.LOGO_JPG_B64))"`
+- **Photos**: welcome banner (`/start` + naye member), `/about` par logo,
+  `/photo`/`/profile`/`/dp`, `/id`, `/member` par member ki profile photo
+  (reply karke kisi ki bhi). Photo na mile to text fallback. Replies threaded hain.
+- **Protection** (Rose/Shieldy/Combot-style research, original code):
+  button + math CAPTCHA (fail/timeout = kick, rejoin kar sakta hai),
+  raid guard (join-velocity par owner alert, auto raid mode, unauthorised bots kicked),
+  automated guard (link/bad-word/mention/caps/duplicate/flood/new-member-promo,
+  edited messages bhi check, strikes: warn → 10m mute → 1h mute → ban),
+  global ban list (`/gban` — har group mein join par block), night mode (IST),
+  slow mode, clean service messages, link allowlist, content locks.
+- **Moderation** (admin, reply-to-target): warn/unwarn (3 warn = 1h mute),
+  mute/tmute, ban/tban, kick, unban, purge (ek baar mein max 100 messages).
+- **Community**: XP per message, ranks Genin → Chunin → Jonin → Hokage,
+  `/rank`, `/top`, `/anime <name>` (AniList, API key nahi chahiye),
+  notes (`/save`, `#naam`), keyword filters, custom rules/welcome/goodbye,
+  poll, giveaway (auto-draw), reminders, `/report` → owner + admin log.
+- **Records**: har member recorded (join/last-seen/messages/status/verified),
+  `/member`, admin `/members`, audit log + optional `ADMIN_LOG_CHAT_ID` channel,
+  admin `/logs`, owner `/panel`.
+- **Backup**: consistent SQLite snapshot (integrity-checked, rotation),
+  auto har `BACKUP_INTERVAL_HOURS`, owner `/backup` file DM mein bhejta hai.
+- `/id` Chat ID + User ID copyable dikhata hai — ye PR #32 ka kaam pura karta hai
+  (uska photo-caption code ab main par hai hi nahi); PR #32 close kar sakte ho.
 
-## Run
-```bash
-export BOT_TOKEN=...   # from @BotFather, host env only - never commit
-export OWNER_ID=...    # your Telegram user id
-python main.py
-```
-Optional env: `DATABASE_PATH=/data/aniworld.sqlite3`, `MAIN_GROUP_URL`, `ADMIN_LOG_CHAT_ID`, `BAD_WORDS=word1,word2`, `RAID_WARN_JOINS=20`, `RAID_JOINS=50`, `RAID_WINDOW_SECONDS=60`, `CAPTCHA_SECONDS=180`, `NEW_MEMBER_LINK_HOURS=24`, `BACKUP_DIR=backups`, `BACKUP_KEEP=7`, `BACKUP_INTERVAL_HOURS=24`, `WELCOME_BANNER`/`BOT_PROFILE_PHOTO` (file_id, https URL or local path; empty = embedded Ani World banner/logo).
+## Commands (64)
 
-Bot needs admin rights in the group: Delete Messages, Restrict Members, Ban Users.
-For `/report` + commands in groups, turn BotFather Group Privacy **off** if you want XP/filters on all messages.
+### 👤 Sab ke liye
+| Command | Kaam |
+|---|---|
+| `/start` | Bot shuru karo - welcome banner + menu |
+| `/help` | Saare commands ki list |
+| `/commands` | Saare commands ki list |
+| `/about` | Bot ke baare mein information |
+| `/info` | Bot ke baare mein information |
+| `/rules` | Group rules dekho |
+| `/id` | Chat ID + User ID (profile photo ke saath) |
+| `/photo` | Profile photo dekho (reply karke kisi ki bhi) |
+| `/profile` | Profile photo + details |
+| `/member` | Member details (reply karke) |
+| `/whois` | Member details (reply karke) |
+| `/rank` | Apna XP aur rank |
+| `/top` | Top XP members |
+| `/anime` | Anime search - /anime naruto |
+| `/report` | Message par reply karke admin ko report |
+| `/notes` | Saved notes ki list |
+| `/get` | Note kholo - /get naam ya #naam |
+| `/filters` | Auto-reply filters ki list |
+| `/locks` | Locked content types dekho |
+| `/locktypes` | Lock ho sakne wale types |
+| `/remind` | Reminder lagao - /remind 10m text |
+| `/reminders` | Apne pending reminders |
+| `/join` | Giveaway join karo - /join id |
+
+Alias: `/dp` = `/photo` (menu mein nahi, phir bhi chalta hai).
+
+### 🛡️ Admin (group mein)
+| Command | Kaam |
+|---|---|
+| `/save` | Admin: note save karo - /save naam text |
+| `/clearnote` | Admin: note delete karo |
+| `/filter` | Admin: auto-reply filter - /filter word reply |
+| `/stop` | Admin: filter hatao - /stop word |
+| `/lock` | Admin: content lock - /lock sticker |
+| `/unlock` | Admin: content unlock - /unlock sticker |
+| `/setrules` | Admin: group rules set karo |
+| `/welcome` | Admin: welcome on|off |
+| `/setwelcome` | Admin: welcome message set karo |
+| `/goodbye` | Admin: goodbye on|off |
+| `/setgoodbye` | Admin: goodbye message set karo |
+| `/warn` | Admin: warn do (reply) - 3 warn = 1h mute |
+| `/unwarn` | Admin: ek warn hatao (reply) |
+| `/mute` | Admin: mute karo (reply) |
+| `/tmute` | Admin: timed mute - reply + /tmute 2h |
+| `/unmute` | Admin: unmute karo (reply) |
+| `/ban` | Admin: ban karo (reply) |
+| `/tban` | Admin: timed ban - reply + /tban 3d |
+| `/kick` | Admin: kick karo (reply) |
+| `/unban` | Admin: unban karo (reply) |
+| `/purge` | Admin: reply se yahan tak messages delete |
+| `/poll` | Admin: poll banao - /poll Sawal | A | B |
+| `/giveaway` | Admin: giveaway - /giveaway 60 prize |
+| `/draw` | Admin: giveaway winner nikalo - /draw id |
+| `/members` | Admin: recorded members list |
+| `/logs` | Admin: recent admin/guard log |
+| `/raidmode` | Admin: raid mode on|off|status |
+| `/settings` | Admin: guard settings dekho |
+| `/antilink` | Admin: anti-link on|off |
+| `/captcha` | Admin: captcha on|off |
+| `/night` | Admin: night mode - /night 23-7 ya off |
+| `/slow` | Admin: slow mode - /slow 10 ya off |
+| `/clean` | Admin: join/leave message clean on|off |
+| `/allow` | Admin: link allowlist - /allow youtube.com |
+| `/unallow` | Admin: allowlist se hatao |
+| `/allowlist` | Admin: allowed domains dekho |
+
+### 👑 Owner
+| Command | Kaam |
+|---|---|
+| `/panel` | Owner: bot panel + stats |
+| `/backup` | Owner: database backup lo |
+| `/gban` | Owner: global ban (reply) - har group block |
+| `/ungban` | Owner: global ban hatao (reply) |
+| `/gbans` | Owner: global ban list |
+
+## Setup
+1. BotFather mein bot banao (`/newbot`), token lo. Group Privacy **off** karo
+   (`/setprivacy`) taaki XP/filters saare messages par chalein.
+2. Apna Telegram user ID pata karo (bot ko `/id` bhejo) — wahi `OWNER_ID` hai.
+3. Env set karo (`.env.example` dekho) aur chalao:
+   ```bash
+   export BOT_TOKEN=<BotFather token>
+   export OWNER_ID=<tumhara user id>
+   python3 main.py
+   ```
+4. Bot ko group mein add karo (**➕ Add me to your group** button ya manually)
+   aur admin rights do: **Delete Messages, Restrict Members, Ban Users**.
+   Bas — welcome, captcha aur guard shuru.
+
+## Environment variables
+| Variable | Required | Default | Kaam |
+|---|---|---|---|
+| `BOT_TOKEN` | ✅ | — | BotFather token. Sirf host env mein, kabhi chat/GitHub mein nahi |
+| `OWNER_ID` | ✅ | `0` | Owner ka Telegram user ID (panel/backup/gban) |
+| `DATABASE_PATH` | | `aniworld.sqlite3` | SQLite file (host par persistent path do, jaise `/data/aniworld.sqlite3`) |
+| `MAIN_GROUP_URL` | | — | `/about` mein main group link |
+| `ADMIN_LOG_CHAT_ID` | | — | Admin log channel/chat ID (bot wahan admin ho) |
+| `BAD_WORDS` | | — | Comma-separated bad words, jaise `word1,word2` |
+| `BOT_USERNAME` | | auto (`getMe`) | Add-to-group button ke liye; startup par khud mil jata hai |
+| `RAID_WARN_JOINS` / `RAID_JOINS` | | `20` / `50` | Window mein itne join = owner alert / raid mode |
+| `RAID_WINDOW_SECONDS` / `RAID_MODE_SECONDS` | | `60` / `600` | Raid window / raid mode kitni der |
+| `CAPTCHA_SECONDS` | | `180` | Verify karne ka time, phir kick |
+| `NEW_MEMBER_LINK_HOURS` | | `24` | Naya unverified member itne ghante link/promo nahi bhej sakta |
+| `BACKUP_DIR` / `BACKUP_KEEP` / `BACKUP_INTERVAL_HOURS` | | `backups` / `7` / `24` | Auto backup jagah, kitne rakhe, kitne ghante mein (`0` = auto band) |
+| `WELCOME_BANNER` / `BOT_PROFILE_PHOTO` | | embedded art | Photo override: Telegram file_id, https URL ya local path |
 
 ## Tests
 ```bash
-python -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
 ```
+Tests network nahi use karte (Telegram API mock hai) aur docs-code match bhi
+check karte hain (README mein saare commands, `.env.example` mein saare env vars).
 
 ## Deploy note
-Free permanent host only (no card). `railway.json` start command is `python -m app.main` (wrapper in `app/main.py`). Secrets only in host variables.
+Free permanent host only (no card). `railway.json` start command
+`python -m app.main` hai (wrapper `app/main.py`); `python3 main.py` bhi chalta hai.
+Secrets sirf host variables mein. Database ke liye persistent disk/path zaroor do,
+warna restart par XP/members reset ho jayenge — `/backup` se snapshot lete raho.
 
-## Multifunctional update (neat & clean)
-Inspired by classic group-manager feature sets (Rose-style), original implementation — no copied code/text.
-- **Neat clean look**: one card style everywhere, grouped command menu (everyone/admin/owner), ✅/❌ settings panel
-- **Notes**: admin `/save naam text`, anyone `/get naam`, `#naam`, `/notes`, admin `/clearnote`
-- **Filters**: admin `/filter word reply`, `/filters`, `/stop word` — keyword aate hi auto-reply (`{name}` chalega)
-- **Locks**: admin `/lock sticker|url|gif|photo|video|voice|audio|document|forward|mention|poll|contact|location|inline`, `/unlock`, `/locks`, `/locktypes` — locked type non-admin bheje to delete
-- **Timed mod**: reply + `/tmute 2h`, `/tban 3d` (10m/2h/3d/1w)
-- **Custom text**: `/setrules`, `/welcome on|off`, `/setwelcome`, `/goodbye on|off`, `/setgoodbye` (`{name} {username} {chat} {id}`)
-- **Poll**: admin `/poll Sawal? | A | B` (Telegram native poll)
-- **Giveaway**: admin `/giveaway 60 prize`, `/join id` ya Join button, time khatam par auto-draw, admin `/draw id`
-- **Reminders**: `/remind 10m text`, `/reminders` — time par bot yaad dilata hai
-
-## Short inline menu + protection update
-Sab mix band: `/start`/`/help` par short main menu — 8 inline button (2 per row:
-Rules/Profile, Top XP/Anime, Notes/Reminder, Admin/About) + **➕ Add me to your group**
-button (`t.me/<bot>?startgroup=true`). Submenu wahi message edit karta hai
-(`editMessageText`/`editMessageCaption`), har page par **🏠 Home** back button,
-ek page = ek topic, short text. Admin submenu: Settings (tap = on/off toggle),
-Locks, Members, Logs, Raid Mode. About → 🛡️ Protection page (setup steps ke saath).
-`/commands` = compact naam-only list.
-
-Protection features (Rose/Shieldy/Combot-style research, original code):
-- **Button captcha**: welcome par "✅ Main human hoon" button (sirf naya member daba sakta hai) ya math jawab
-- **Global ban list**: owner `/gban` (reply), `/ungban`, `/gbans` — gbanned user join par hi har group mein block
-- **Night mode**: admin `/night 23-7` (IST) / `/night off` — raat ko non-admin message delete
-- **Slow mode**: admin `/slow 10` / `/slow off` — jaldi message delete, strike nahi
-- **Clean service**: admin `/clean on` — join/leave service message auto-delete
-- **Link allowlist**: admin `/allow youtube.com`, `/unallow`, `/allowlist` — allowed domain anti-link se exempt
+## Files
+| File | Kaam |
+|---|---|
+| `main.py` | Poora bot (stdlib only) |
+| `assets_data.py` | Embedded banner + logo (base64 JPEG) |
+| `app/main.py` | Railway entry wrapper |
+| `tests/test_bot.py` | Unittest suite |
+| `.env.example` | Saare env vars, bina asli values ke |

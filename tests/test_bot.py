@@ -359,3 +359,58 @@ class ShortMenuProtection(unittest.TestCase):
         self.assertFalse(main.links_all_allowed("dekho https://evil.com",main.allowed_domains(c,-5)))
         for needed in ("gban","night","slow","clean","allow"):
             self.assertIn(needed,main.COMMAND_NAMES)
+
+class CompletionFixes(unittest.TestCase):
+    """2026-12-23 completion pass: bug fixes + docs/code match."""
+    def setUp(self):
+        self.calls = []
+        self.orig_api = main.api
+        main.api = lambda method, **kw: (self.calls.append((method, kw)),
+                                         {"ok": True, "result": {"status": "administrator"}})[1]
+        self.c = main.db()
+    def tearDown(self):
+        main.api = self.orig_api
+        main.pending_captcha.clear(); main._REPLY_CTX.clear()
+    def sent(self):
+        return [kw.get("text", "") for m, kw in self.calls if m == "sendMessage"]
+    def msg(self, text, uid=8, mid=10):
+        return {"message_id": mid, "chat": {"id": -5, "type": "supergroup"},
+                "from": {"id": uid, "first_name": "New"}, "text": text}
+    def test_captcha_wrong_answer_can_retry(self):
+        main.pending_captcha[(-5, 8)] = (5, 9999999999)
+        main.handle(self.msg("3"), self.c)  # galat jawab
+        self.assertIn((-5, 8), main.pending_captcha)  # pending raha, stuck nahi
+        self.assertTrue(any("Galat" in t for t in self.sent()))
+        main.handle(self.msg("5", mid=11), self.c)  # sahi jawab
+        self.assertNotIn((-5, 8), main.pending_captcha)
+        self.assertTrue(any("Verified" in t for t in self.sent()))
+    def test_top_empty_and_filled(self):
+        main.handle(self.msg("/top"), self.c)
+        self.assertTrue(any("koi XP nahi" in t for t in self.sent()))
+        main.add_xp(self.c, 8, 50, "New")
+        main.handle(self.msg("/top", mid=11), self.c)
+        self.assertTrue(any("50 XP" in t for t in self.sent()))
+    def test_purge_capped_at_100(self):
+        m = self.msg("/purge", uid=1, mid=1000)
+        m["reply_to_message"] = {"message_id": 1, "from": {"id": 8}}
+        main.handle(m, self.c)
+        deletes = [kw for meth, kw in self.calls if meth == "deleteMessage"]
+        self.assertEqual(len(deletes), 100)
+    def test_giveaway_draw_once(self):
+        gid = main.create_giveaway(self.c, -5, "prize", 9999999999, 1)
+        main.join_giveaway(self.c, gid, {"id": 8, "first_name": "New"})
+        self.assertIsNotNone(main.draw_giveaway(self.c, gid))
+        self.assertIsNone(main.draw_giveaway(self.c, gid))  # dobara draw nahi
+    def test_docs_match_code(self):
+        root = os.path.join(os.path.dirname(__file__), "..")
+        readme = open(os.path.join(root, "README.md"), encoding="utf-8").read()
+        for name in main.COMMAND_NAMES:
+            self.assertIn(f"`/{name}`", readme, f"README mein /{name} missing")
+        self.assertIn(f"{len(main.COMMANDS)} commands", readme)
+        env_example = open(os.path.join(root, ".env.example"), encoding="utf-8").read()
+        src = open(os.path.join(root, "main.py"), encoding="utf-8").read()
+        import re
+        for var in set(re.findall(r'(?:environ\.get|_env_int)\("([A-Z_]+)"', src)):
+            if var in ("WELCOME_PHOTO_URL", "PROFILE_PHOTO_URL"):
+                continue  # legacy aliases, README mein documented
+            self.assertIn(var + "=", env_example, f".env.example mein {var} missing")
