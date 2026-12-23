@@ -184,6 +184,14 @@ def db():
     conn.execute("CREATE TABLE IF NOT EXISTS giveaway_entries(giveaway_id INTEGER,user_id INTEGER,name TEXT,PRIMARY KEY(giveaway_id,user_id))")
     conn.execute("CREATE TABLE IF NOT EXISTS gbans(user_id INTEGER PRIMARY KEY,reason TEXT,ts INTEGER)")
     conn.execute("CREATE TABLE IF NOT EXISTS allowlist(chat_id INTEGER,domain TEXT,PRIMARY KEY(chat_id,domain))")
+    conn.execute("CREATE TABLE IF NOT EXISTS approvals(chat_id INTEGER,user_id INTEGER,approved_by INTEGER,ts INTEGER,PRIMARY KEY(chat_id,user_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS afk(user_id INTEGER PRIMARY KEY,username TEXT,reason TEXT,since INTEGER)")
+    conn.execute("CREATE TABLE IF NOT EXISTS federations(fed_id TEXT PRIMARY KEY,name TEXT,owner_id INTEGER,created INTEGER)")
+    conn.execute("CREATE TABLE IF NOT EXISTS fed_chats(fed_id TEXT,chat_id INTEGER PRIMARY KEY)")
+    conn.execute("CREATE TABLE IF NOT EXISTS fed_bans(fed_id TEXT,user_id INTEGER,reason TEXT,banned_by INTEGER,ts INTEGER,PRIMARY KEY(fed_id,user_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS blocklist(chat_id INTEGER,word TEXT,PRIMARY KEY(chat_id,word))")
+    conn.execute("CREATE TABLE IF NOT EXISTS connections(user_id INTEGER PRIMARY KEY,chat_id INTEGER,ts INTEGER)")
+    conn.execute("CREATE TABLE IF NOT EXISTS appeals(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER,user_id INTEGER,reason TEXT,ts INTEGER,status TEXT DEFAULT 'pending')")
     return conn
 
 def upsert_member(conn, chat_id, user, now=None, joined=False, count_msg=False, status=None, verified=None):
@@ -355,6 +363,158 @@ def links_all_allowed(text, domains):
     urls += re.findall(r"\bt\.me/", text or "", re.I) and ["t.me"] or []
     if not urls: return False
     return all(any(u.lower() == d or u.lower().endswith("." + d) for d in domains) for u in urls)
+# approvals / afk / federation / blocklist / disable / connect / appeal (original)
+def approve_user(conn, chat_id, user_id, by=0):
+    conn.execute("INSERT INTO approvals(chat_id,user_id,approved_by,ts) VALUES(?,?,?,?) "
+                 "ON CONFLICT(chat_id,user_id) DO UPDATE SET approved_by=excluded.approved_by",
+                 (chat_id,user_id,by,int(time.time()))); conn.commit()
+def unapprove_user(conn, chat_id, user_id):
+    conn.execute("DELETE FROM approvals WHERE chat_id=? AND user_id=?",(chat_id,user_id)); conn.commit()
+def is_approved(conn, chat_id, user_id):
+    return conn.execute("SELECT 1 FROM approvals WHERE chat_id=? AND user_id=?",
+                        (chat_id,user_id)).fetchone() is not None
+def approved_users(conn, chat_id):
+    return [r[0] for r in conn.execute(
+        "SELECT user_id FROM approvals WHERE chat_id=? ORDER BY ts",(chat_id,))]
+def set_afk(conn, user, reason=""):
+    conn.execute("INSERT INTO afk(user_id,username,reason,since) VALUES(?,?,?,?) "
+                 "ON CONFLICT(user_id) DO UPDATE SET username=excluded.username,"
+                 "reason=excluded.reason,since=excluded.since",
+                 (user.get("id"),(user.get("username") or "").lower(),reason,int(time.time())))
+    conn.commit()
+def get_afk(conn, user_id=None, username=""):
+    if user_id:
+        r=conn.execute("SELECT user_id,username,reason,since FROM afk WHERE user_id=?",(user_id,)).fetchone()
+    elif username:
+        r=conn.execute("SELECT user_id,username,reason,since FROM afk WHERE username=?",
+                       (username.lower().lstrip("@"),)).fetchone()
+    else:
+        r=None
+    return dict(zip(("user_id","username","reason","since"),r)) if r else None
+def clear_afk(conn, user_id):
+    row=get_afk(conn,user_id)
+    if row:
+        conn.execute("DELETE FROM afk WHERE user_id=?",(user_id,)); conn.commit()
+    return row
+def afk_text(row, now=None):
+    mins=max(0,int(((now or time.time())-row["since"])//60))
+    ago=f"{mins} min" if mins<60 else f"{mins//60}h {mins%60}m"
+    who="@"+row["username"] if row["username"] else f"User {row['user_id']}"
+    return f"💤 {who} AFK hai ({ago} se)"+(f" — {row['reason']}" if row["reason"] else "")
+def create_federation(conn, name, owner_id):
+    fed_id=uuid.uuid4().hex[:8]
+    conn.execute("INSERT INTO federations(fed_id,name,owner_id,created) VALUES(?,?,?,?)",
+                 (fed_id,name or "Ani World Federation",owner_id,int(time.time()))); conn.commit()
+    return fed_id
+def federation(conn, fed_id):
+    r=conn.execute("SELECT fed_id,name,owner_id FROM federations WHERE fed_id=?",
+                   ((fed_id or "").lower(),)).fetchone()
+    return dict(zip(("fed_id","name","owner_id"),r)) if r else None
+def join_federation(conn, fed_id, chat_id):
+    if not federation(conn,fed_id): return False
+    conn.execute("INSERT INTO fed_chats(fed_id,chat_id) VALUES(?,?) "
+                 "ON CONFLICT(chat_id) DO UPDATE SET fed_id=excluded.fed_id",
+                 (fed_id.lower(),chat_id)); conn.commit(); return True
+def leave_federation(conn, chat_id):
+    cur=conn.execute("DELETE FROM fed_chats WHERE chat_id=?",(chat_id,)); conn.commit()
+    return cur.rowcount>0
+def chat_federation(conn, chat_id):
+    r=conn.execute("SELECT fed_id FROM fed_chats WHERE chat_id=?",(chat_id,)).fetchone()
+    return federation(conn,r[0]) if r else None
+def fed_chats(conn, fed_id):
+    return [r[0] for r in conn.execute("SELECT chat_id FROM fed_chats WHERE fed_id=?",(fed_id,))]
+def fed_ban(conn, fed_id, user_id, reason="", by=0):
+    conn.execute("INSERT INTO fed_bans(fed_id,user_id,reason,banned_by,ts) VALUES(?,?,?,?,?) "
+                 "ON CONFLICT(fed_id,user_id) DO UPDATE SET reason=excluded.reason",
+                 (fed_id,user_id,reason,by,int(time.time()))); conn.commit()
+def fed_unban(conn, fed_id, user_id):
+    conn.execute("DELETE FROM fed_bans WHERE fed_id=? AND user_id=?",(fed_id,user_id)); conn.commit()
+def is_fed_banned(conn, chat_id, user_id):
+    fed=chat_federation(conn,chat_id)
+    return bool(fed and conn.execute("SELECT 1 FROM fed_bans WHERE fed_id=? AND user_id=?",
+                                     (fed["fed_id"],user_id)).fetchone())
+def fed_bans(conn, fed_id):
+    return conn.execute("SELECT user_id,reason FROM fed_bans WHERE fed_id=? ORDER BY ts DESC LIMIT 15",
+                        (fed_id,)).fetchall()
+def add_blockword(conn, chat_id, word, on=True):
+    w=(word or "").strip().lower()
+    if not w: return ""
+    if on:
+        conn.execute("INSERT OR IGNORE INTO blocklist(chat_id,word) VALUES(?,?)",(chat_id,w))
+    else:
+        conn.execute("DELETE FROM blocklist WHERE chat_id=? AND word=?",(chat_id,w))
+    conn.commit(); return w
+def blockwords(conn, chat_id):
+    return [r[0] for r in conn.execute("SELECT word FROM blocklist WHERE chat_id=? ORDER BY word",(chat_id,))]
+def match_blockword(conn, chat_id, text):
+    words=blockwords(conn,chat_id)
+    low=(text or "").lower()
+    for w in words:
+        if re.search(r"\b"+re.escape(w)+r"\b",low): return w
+    return ""
+CORE_CMDS={"start","help","commands","disable","enable","disabled","connect","disconnect"}
+def disabled_cmds(conn, chat_id):
+    return [x for x in get_setting(conn,chat_id,"disabled_cmds","").split(",") if x]
+def set_disabled(conn, chat_id, cmd, on):
+    cur=set(disabled_cmds(conn,chat_id))
+    (cur.add if on else cur.discard)(cmd)
+    set_setting(conn,chat_id,"disabled_cmds",",".join(sorted(cur)))
+    return sorted(cur)
+def set_connection(conn, user_id, chat_id):
+    conn.execute("INSERT INTO connections(user_id,chat_id,ts) VALUES(?,?,?) "
+                 "ON CONFLICT(user_id) DO UPDATE SET chat_id=excluded.chat_id,ts=excluded.ts",
+                 (user_id,chat_id,int(time.time()))); conn.commit()
+def get_connection(conn, user_id):
+    r=conn.execute("SELECT chat_id FROM connections WHERE user_id=?",(user_id,)).fetchone()
+    return r[0] if r else None
+def clear_connection(conn, user_id):
+    conn.execute("DELETE FROM connections WHERE user_id=?",(user_id,)); conn.commit()
+def add_appeal(conn, chat_id, user_id, reason):
+    cur=conn.execute("INSERT INTO appeals(chat_id,user_id,reason,ts) VALUES(?,?,?,?)",
+                     (chat_id,user_id,reason,int(time.time()))); conn.commit(); return cur.lastrowid
+def pending_appeals(conn):
+    return conn.execute("SELECT id,chat_id,user_id,reason FROM appeals WHERE status='pending' "
+                        "ORDER BY id DESC LIMIT 15").fetchall()
+def zombie_reason(member, api_result):
+    """Recorded member ab zombie hai? Bot API poori member list nahi deta,
+    isliye sirf recorded members check hote hain."""
+    result=(api_result or {}).get("result") or {}
+    status=result.get("status","")
+    user=result.get("user") or {}
+    if status in ("left","kicked"): return status
+    if status in ("member","restricted") and not (user.get("first_name") or "").strip():
+        return "deleted account"
+    return ""
+def stats_text(conn, chat_id, user_id=None, is_group=True):
+    q=lambda sql,p=(): conn.execute(sql,p).fetchone()[0]
+    if not is_group:
+        xp=q("SELECT COALESCE((SELECT xp FROM xp WHERE user_id=?),0)",(user_id,))
+        conn_chat=get_connection(conn,user_id)
+        return card("📊 Tumhari Stats",[
+            f"XP: {xp} · Rank: {rank_for_xp(xp)}",
+            f"Pending reminders: {q('SELECT COUNT(*) FROM reminders WHERE user_id=? AND done=0',(user_id,))}",
+            f"AFK: {'on' if get_afk(conn,user_id) else 'off'}",
+            f"Connected group: {conn_chat or 'koi nahi (/connect chat_id)'}"])
+    fed=chat_federation(conn,chat_id)
+    top=conn.execute("SELECT first_name,msg_count FROM members WHERE chat_id=? "
+                     "ORDER BY msg_count DESC LIMIT 1",(chat_id,)).fetchone()
+    return card("📊 Group Stats",[
+        f"Recorded members: {q('SELECT COUNT(*) FROM members WHERE chat_id=?',(chat_id,))}"
+        f" · Messages: {q('SELECT COALESCE(SUM(msg_count),0) FROM members WHERE chat_id=?',(chat_id,))}",
+        f"Top chatter: {top[0] or 'shinobi'} ({top[1]} msgs)" if top else "Top chatter: —",
+        f"Warns: {q('SELECT COALESCE(SUM(count),0) FROM warns WHERE chat_id=?',(chat_id,))}"
+        f" · Guard strikes: {q('SELECT COALESCE(SUM(count),0) FROM strikes WHERE chat_id=?',(chat_id,))}",
+        f"Notes: {q('SELECT COUNT(*) FROM notes WHERE chat_id=?',(chat_id,))}"
+        f" · Filters: {q('SELECT COUNT(*) FROM filters WHERE chat_id=?',(chat_id,))}"
+        f" · Blockwords: {len(blockwords(conn,chat_id))}",
+        f"Approved: {len(approved_users(conn,chat_id))}"
+        f" · Disabled commands: {', '.join(disabled_cmds(conn,chat_id)) or 'none'}",
+        f"Federation: {fed['name']+' ('+fed['fed_id']+')' if fed else 'koi nahi'}"
+        f" · Raid mode: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}"])
+PROMOTE_PERMS={"can_manage_chat":True,"can_delete_messages":True,"can_manage_video_chats":True,
+  "can_restrict_members":True,"can_promote_members":False,"can_change_info":True,
+  "can_invite_users":True,"can_pin_messages":True}
+DEMOTE_PERMS={k:False for k in PROMOTE_PERMS}
 def night_active(hours, now=None):
     """hours='23-7' IST mein abhi night hai?"""
     m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", (hours or "").strip())
@@ -420,7 +580,11 @@ def _reply_kw(chat_id, kw):
         kw["reply_parameters"] = {"message_id": _REPLY_CTX["message_id"],
                                   "allow_sending_without_reply": True}
     return kw
+_SEND_REDIRECT = {}  # {group_chat_id: pm_chat_id} - /connect PM management ke liye
+def _dest(chat_id):
+    return _SEND_REDIRECT.get(chat_id, chat_id)
 def send(chat_id, text, **kw):
+    chat_id = _dest(chat_id)
     return api("sendMessage", chat_id=chat_id, text=text, **_reply_kw(chat_id, kw))
 def _multipart(method, fields, file_field, filename, data, ctype="image/jpeg"):
     if not TOKEN: return None
@@ -448,6 +612,7 @@ def _photo_bytes(photo):
     return None
 def send_photo(chat_id, photo, caption="", **kw):
     """Photo ke saath reply. photo = bytes | local path | URL | Telegram file_id."""
+    chat_id = _dest(chat_id)
     kw = _reply_kw(chat_id, kw)
     caption = (caption or "")[:1024]  # Telegram caption limit
     data = _photo_bytes(photo)
@@ -561,6 +726,11 @@ COMMANDS = [
     ("remind", "Reminder lagao - /remind 10m text"),
     ("reminders", "Apne pending reminders"),
     ("join", "Giveaway join karo - /join id"),
+    ("afk", "AFK set karo - /afk reason (mention par auto-reply)"),
+    ("stats", "Group / apni stats dekho"),
+    ("appeal", "Ban appeal bhejo - /appeal reason"),
+    ("connect", "PM se group manage - /connect chat_id"),
+    ("disconnect", "PM group connection hatao"),
     ("save", "Admin: note save karo - /save naam text"),
     ("clearnote", "Admin: note delete karo"),
     ("filter", "Admin: auto-reply filter - /filter word reply"),
@@ -597,16 +767,47 @@ COMMANDS = [
     ("allow", "Admin: link allowlist - /allow youtube.com"),
     ("unallow", "Admin: allowlist se hatao"),
     ("allowlist", "Admin: allowed domains dekho"),
+    ("approve", "Admin: approve karo (reply/id) - guard se chhoot"),
+    ("unapprove", "Admin: approval hatao (reply/id)"),
+    ("approved", "Admin: approved members list"),
+    ("pin", "Admin: message pin karo (reply)"),
+    ("unpin", "Admin: unpin karo (reply ya /unpin all)"),
+    ("pinned", "Admin: pinned message dekho"),
+    ("promote", "Admin: admin banao (reply/id) + optional title"),
+    ("demote", "Admin: admin hatao (reply/id)"),
+    ("title", "Admin: custom title set karo (reply) - /title naam"),
+    ("zombies", "Admin: deleted/left recorded members - /zombies clean"),
+    ("blockword", "Admin: word block karo - /blockword word"),
+    ("unblockword", "Admin: blocked word hatao"),
+    ("blocklist", "Admin: blocked words + action dekho"),
+    ("blockaction", "Admin: block action - delete|warn|mute|ban"),
+    ("disable", "Admin: command band karo - /disable rank"),
+    ("enable", "Admin: command chalu karo - /enable rank"),
+    ("disabled", "Admin: band commands list"),
+    ("invite", "Admin: invite link banao - /invite [hours]"),
+    ("newfed", "Admin: federation banao - /newfed naam"),
+    ("joinfed", "Admin: federation join karo - /joinfed fed_id"),
+    ("leavefed", "Admin: federation chhodo"),
+    ("fedinfo", "Admin: federation info - /fedinfo [fed_id]"),
+    ("fban", "Admin: federation ban (reply/id) - sab fed groups block"),
+    ("unfban", "Admin: federation ban hatao (reply/id)"),
+    ("fbans", "Admin: federation ban list"),
     ("panel", "Owner: bot panel + stats"),
     ("backup", "Owner: database backup lo"),
     ("gban", "Owner: global ban (reply) - har group block"),
     ("ungban", "Owner: global ban hatao (reply)"),
     ("gbans", "Owner: global ban list"),
+    ("appeals", "Owner: pending ban appeals - /appeals done id"),
 ]
-_OWNER = {"panel", "backup", "gban", "ungban", "gbans"}
-EVERYONE_CMDS = COMMANDS[:23]
-ADMIN_CMDS = [c for c in COMMANDS[23:] if c[0] not in _OWNER]
+_OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals"}
+_EVERYONE = {"start","help","commands","about","info","rules","id","photo","profile",
+  "member","whois","rank","top","anime","report","notes","get","filters","locks",
+  "locktypes","remind","reminders","join","afk","stats","appeal","connect","disconnect"}
+EVERYONE_CMDS = [c for c in COMMANDS if c[0] in _EVERYONE]
+ADMIN_CMDS = [c for c in COMMANDS if c[0] not in _EVERYONE and c[0] not in _OWNER]
 OWNER_CMDS = [c for c in COMMANDS if c[0] in _OWNER]
+# PM /connect ke baad ye admin commands PM se connected group par chalte hain
+CONNECTABLE = {c for c, _ in ADMIN_CMDS} - {"newfed", "fedinfo"}
 COMMAND_NAMES = [c for c, _ in COMMANDS]
 def commands_text():
     """Compact list: sirf naam, grouped - description wala wall nahi."""
@@ -688,7 +889,8 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             "🚨 Raid guard — zyada join = auto raid mode",
             "🧹 Anti-spam — link/flood/duplicate, strike par mute/ban",
             "🔒 Locks · 🌙 Night mode · 🐌 Slow mode",
-            "⛔ Global ban list — har group mein block",
+            "⛔ Global ban + federation ban — har linked group mein block",
+            "✅ Approved members guard se exempt · 🚫 Blocklist words",
             "📜 Admin log · 💾 Auto backup",
             "",
             "Setup: Add button dabao, phir admin rights do",
@@ -757,6 +959,7 @@ def register_bot_profile(api_func=None):
     return results
 
 pending_captcha = {}  # (chat_id,user_id) -> (answer, expiry_ts)
+_afk_cooldown = {}  # (chat_id,afk_user_id) -> last auto-reply ts (spam rokne ke liye)
 flood = FloodGuard(); raid_guard = RaidGuard(); dup_guard = DuplicateGuard()
 
 def sweep_captcha(conn, now=None):
@@ -785,7 +988,7 @@ def sweep_giveaways(conn, now=None):
             conn.execute("UPDATE giveaways SET status='drawn' WHERE id=?",(gid,)); conn.commit()
             send(chat_id,f"🎁 Giveaway ({prize}) khatam — koi entry nahi aayi.",reply=False)
 
-def handle(msg, conn, edited=False):
+def _handle(msg, conn, edited=False):
     chat = msg.get("chat", {}); chat_id = chat.get("id")
     user = msg.get("from", {}); uid = user.get("id")
     text = msg.get("text", "") or ""
@@ -817,6 +1020,10 @@ def handle(msg, conn, edited=False):
             api("banChatMember",chat_id=chat_id,user_id=m["id"])
             log_admin(f"Gban join block chat {chat_id} user {m['id']}",conn,chat_id,0,m["id"],"gban")
             continue
+        if is_fed_banned(conn, chat_id, m["id"]):  # federation ban: linked group mein block
+            api("banChatMember",chat_id=chat_id,user_id=m["id"])
+            log_admin(f"Fedban join block chat {chat_id} user {m['id']}",conn,chat_id,0,m["id"],"fban")
+            continue
         upsert_member(conn, chat_id, m, joined=True, status="member", verified=False)
         level,count=raid_guard.record_join(chat_id)
         if level=="warn":
@@ -826,7 +1033,12 @@ def handle(msg, conn, edited=False):
             log_admin(f"🚨 RAID MODE chat {chat_id}: {count} joins/{RAID_WINDOW}s, {RAID_MODE_SECONDS}s",conn,chat_id,0,m["id"],"raid-mode")
             if OWNER_ID: send(OWNER_ID,f"🚨 RAID MODE ON chat {chat_id} ({count} joins/{RAID_WINDOW}s). Naye member text-only + captcha.")
             send(chat_id,"🚨 Raid protection ON hai. Naye members ko verify karna hoga.")
-        if get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
+        if is_approved(conn,chat_id,m["id"]):
+            # approved member: captcha nahi, seedha verified (raid mein bhi)
+            upsert_member(conn,chat_id,m,verified=True)
+            if get_setting(conn,chat_id,"welcome")=="on":
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat))
+        elif get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
             pending_captcha[(chat_id, m["id"])] = (ans, time.time()+CAPTCHA_SECONDS)
             wtext=welcome_text(conn,chat_id,m,chat)
@@ -858,7 +1070,8 @@ def handle(msg, conn, edited=False):
     # content locks (non-admin, groups): locked type = delete
     if chat.get("type") in ("group","supergroup") and uid != OWNER_ID and not msg.get("new_chat_members"):
         kind=message_lock_kind(msg)
-        if kind and kind in locked_types(conn,chat_id) and not is_admin(chat_id,uid):
+        if kind and kind in locked_types(conn,chat_id) and not is_admin(chat_id,uid) \
+                and not is_approved(conn,chat_id,uid):
             api("deleteMessage",chat_id=chat_id,message_id=msg.get("message_id"))
             log_admin(f"Lock {kind} delete chat {chat_id} user {uid}",conn,chat_id,0,uid,"lock")
             send(chat_id,f"🔒 {LOCK_TYPES.get(kind,kind)} is group mein locked hai.",reply=False)
@@ -875,6 +1088,10 @@ def handle(msg, conn, edited=False):
     args = text.split()[1:]
     reply = msg.get("reply_to_message", {})
     target = (reply.get("from") or {}).get("id")
+    if cmd and chat.get("type") in ("group","supergroup") and uid != OWNER_ID \
+            and cmd[1:] in disabled_cmds(conn,chat_id) and not is_admin(chat_id,uid):
+        send(chat_id, f"🚫 {cmd} is group mein admin ne disabled kiya hai.")
+        return
 
     if cmd == "/start":
         send_banner(chat_id, main_menu_text(), reply_markup=main_keyboard())
@@ -1168,14 +1385,262 @@ def handle(msg, conn, edited=False):
             api("unbanChatMember", chat_id=chat_id, user_id=target, only_if_banned=True)
             send(chat_id, "✅ Unbanned.")
         log_admin(f"{cmd} chat {chat_id} target {target} by {uid}",conn,chat_id,uid,target,cmd)
+    elif cmd == "/afk":
+        set_afk(conn, user, " ".join(args)[:200])
+        send(chat_id, "💤 AFK set ho gaya. Koi mention/reply karega to bata dunga; "
+                      "tumhara agla message AFK hata dega.")
+    elif cmd == "/stats":
+        send(chat_id, stats_text(conn, chat_id, uid,
+                                 is_group=chat.get("type") in ("group","supergroup")))
+    elif cmd == "/appeal":
+        if not args:
+            send(chat_id, "Use: /appeal reason likho (bot DM mein bhejna best hai).")
+        else:
+            aid = add_appeal(conn, chat_id, uid, " ".join(args)[:500])
+            send(chat_id, f"📨 Appeal #{aid} owner ko bhej di. Faisla owner ka hoga.")
+            log_admin(f"Appeal #{aid} chat {chat_id} user {uid}", conn, chat_id, uid, uid, "appeal")
+            if OWNER_ID:
+                send(OWNER_ID, f"📨 Ban appeal #{aid}: user {uid}, chat {chat_id}\n{' '.join(args)[:500]}")
+    elif cmd == "/appeals":
+        if uid != OWNER_ID:
+            send(chat_id, "Owner only.")
+        elif args[:1] == ["done"] and len(args) > 1 and args[1].isdigit():
+            conn.execute("UPDATE appeals SET status='done' WHERE id=?", (int(args[1]),)); conn.commit()
+            send(chat_id, f"📨 Appeal #{args[1]} done mark ho gayi.")
+        else:
+            rows = pending_appeals(conn)
+            send(chat_id, card("📨 Pending Appeals",
+                 [f"#{i} user `{u}` chat {c} — {r}" for i, c, u, r in rows]
+                 or ["Koi pending appeal nahi."]))
+    elif cmd in ("/connect", "/disconnect"):
+        if cmd == "/disconnect":
+            clear_connection(conn, uid)
+            send(chat_id, "🔌 PM connection hat gaya.")
+        elif chat.get("type") in ("group", "supergroup"):
+            send(chat_id, f"🔌 PM mein mujhe bhejo: /connect {chat_id}\n"
+                          "Phir admin commands PM se is group par chalenge.")
+        elif args and args[0].lstrip("-").isdigit():
+            target_chat = int(args[0])
+            if uid == OWNER_ID or is_admin(target_chat, uid):
+                set_connection(conn, uid, target_chat)
+                send(chat_id, f"🔌 Connected: group {target_chat}. Ab PM se /settings, "
+                              "/members, /lock sticker jaise admin commands chalenge. "
+                              "Hataane ke liye /disconnect.")
+            else:
+                send(chat_id, "❌ Tum us group ke admin nahi ho (ya bot wahan admin nahi hai).")
+        else:
+            cur = get_connection(conn, uid)
+            send(chat_id, f"🔌 Connected group: {cur}" if cur else
+                 "Use: group mein /connect likho, wahan se chat ID milega, phir PM mein /connect chat_id.")
+    elif cmd in ("/newfed", "/joinfed", "/leavefed", "/fedinfo", "/fban", "/unfban", "/fbans"):
+        fed = chat_federation(conn, chat_id) if chat.get("type") in ("group","supergroup") else None
+        tgt = target or (int(args[0]) if args and args[0].lstrip("-").isdigit() else None)
+        rest = args if target else args[1:]
+        if cmd == "/newfed":
+            if chat.get("type") in ("group","supergroup") and not is_admin(chat_id, uid):
+                send(chat_id, "Admin only (group mein)."); return
+            fed_id = create_federation(conn, " ".join(args)[:60], uid)
+            if chat.get("type") in ("group","supergroup"):
+                join_federation(conn, fed_id, chat_id)
+            send(chat_id, card("🌐 Federation ban gayi", [
+                f"Naam: {' '.join(args) or 'Ani World Federation'}",
+                f"Fed ID: `{fed_id}`",
+                "Dusre group ke admin: /joinfed " + fed_id,
+                "Fed ban sab linked groups mein lagega: /fban (reply/id)"]))
+            log_admin(f"New federation {fed_id} by {uid}", conn, chat_id, uid, 0, "newfed")
+        elif cmd == "/fedinfo":
+            info = federation(conn, args[0]) if args else fed
+            if not info:
+                send(chat_id, "Federation nahi mili. /newfed naam ya /joinfed fed_id use karo.")
+            else:
+                send(chat_id, card("🌐 Federation", [
+                    f"{info['name']} (`{info['fed_id']}`)",
+                    f"Owner: `{info['owner_id']}` · Linked groups: {len(fed_chats(conn, info['fed_id']))}",
+                    f"Fed bans: {len(fed_bans(conn, info['fed_id']))}"]))
+        elif chat.get("type") == "private" or not is_admin(chat_id, uid):
+            send(chat_id, "Admin only (group mein, ya PM /connect ke baad)."); return
+        elif cmd == "/joinfed":
+            if args and join_federation(conn, args[0], chat_id):
+                info = federation(conn, args[0])
+                send(chat_id, f"🌐 Group federation '{info['name']}' ({info['fed_id']}) se jud gaya. "
+                              "Fed-banned log yahan join nahi kar payenge.")
+                log_admin(f"Join federation {info['fed_id']} chat {chat_id} by {uid}",
+                          conn, chat_id, uid, 0, "joinfed")
+            else:
+                send(chat_id, "Use: /joinfed fed_id (sahi ID do).")
+        elif cmd == "/leavefed":
+            send(chat_id, "🌐 Federation chhod di." if leave_federation(conn, chat_id)
+                 else "Ye group kisi federation mein nahi hai.")
+        elif not fed:
+            send(chat_id, "Ye group kisi federation mein nahi hai. /newfed ya /joinfed fed_id.")
+        elif cmd == "/fbans":
+            rows = fed_bans(conn, fed["fed_id"])
+            send(chat_id, card(f"🌐 Fed Bans — {fed['name']}",
+                 [f"• `{u}` {r}" for u, r in rows] or ["List khaali hai."]))
+        elif not tgt:
+            send(chat_id, "Target ke message par reply karo ya user ID do.")
+        elif cmd == "/fban":
+            fed_ban(conn, fed["fed_id"], tgt, " ".join(rest), uid)
+            for c in fed_chats(conn, fed["fed_id"]):
+                api("banChatMember", chat_id=c, user_id=tgt)
+            log_admin(f"Fban user {tgt} fed {fed['fed_id']} by {uid}", conn, chat_id, uid, tgt, "fban")
+            send(chat_id, f"🌐⛔ Fed ban lag gaya — {len(fed_chats(conn, fed['fed_id']))} linked groups mein block.")
+        else:
+            fed_unban(conn, fed["fed_id"], tgt)
+            for c in fed_chats(conn, fed["fed_id"]):
+                api("unbanChatMember", chat_id=c, user_id=tgt, only_if_banned=True)
+            send(chat_id, "🌐✅ Fed ban hat gaya, sab linked groups mein unban.")
+    elif cmd in ("/approve","/unapprove","/approved","/pin","/unpin","/pinned","/promote",
+                 "/demote","/title","/zombies","/blockword","/unblockword","/blocklist",
+                 "/blockaction","/disable","/enable","/disabled","/invite"):
+        if chat.get("type") == "private" or not is_admin(chat_id, uid):
+            send(chat_id, "Admin only (group mein, ya PM /connect ke baad)."); return
+        tgt = target or (int(args[0]) if args and args[0].lstrip("-").isdigit() else None)
+        rest = args if target else args[1:]
+        if cmd == "/approved":
+            rows = approved_users(conn, chat_id)
+            send(chat_id, card("✅ Approved Members",
+                 [f"• `{u}`" for u in rows] or ["Koi approved nahi. /approve (reply/id)"]))
+        elif cmd in ("/approve", "/unapprove"):
+            if not tgt:
+                send(chat_id, "Target ke message par reply karo ya user ID do.")
+            elif cmd == "/approve":
+                approve_user(conn, chat_id, tgt, uid)
+                send(chat_id, "✅ Approved — guard/locks/captcha se chhoot mil gayi.")
+                log_admin(f"Approve user {tgt} chat {chat_id} by {uid}", conn, chat_id, uid, tgt, "approve")
+            else:
+                unapprove_user(conn, chat_id, tgt)
+                send(chat_id, "✅ Approval hat gaya — guard phir se lagega.")
+        elif cmd == "/pin":
+            if not reply.get("message_id"):
+                send(chat_id, "Pin karne wale message par reply karke /pin likho.")
+            else:
+                r = api("pinChatMessage", chat_id=chat_id, message_id=reply["message_id"],
+                        disable_notification="loud" not in [a.lower() for a in args])
+                send(chat_id, "📌 Pinned." if _ok(r) else "📌 Pin fail — bot ko Pin Messages right do.")
+        elif cmd == "/unpin":
+            if args and args[0].lower() == "all":
+                api("unpinAllChatMessages", chat_id=chat_id); send(chat_id, "📌 Saare pin hat gaye.")
+            elif reply.get("message_id"):
+                api("unpinChatMessage", chat_id=chat_id, message_id=reply["message_id"])
+                send(chat_id, "📌 Unpinned.")
+            else:
+                api("unpinChatMessage", chat_id=chat_id); send(chat_id, "📌 Latest pin hat gaya.")
+        elif cmd == "/pinned":
+            r = api("getChat", chat_id=chat_id)
+            pinned = ((r or {}).get("result") or {}).get("pinned_message") or {}
+            send(chat_id, "📌 Pinned: " + ((pinned.get("text") or pinned.get("caption") or
+                 f"message {pinned.get('message_id')}")[:300]) if pinned else "📌 Kuch pinned nahi hai.")
+        elif cmd in ("/promote", "/demote"):
+            if not tgt:
+                send(chat_id, "Target ke message par reply karo ya user ID do.")
+            else:
+                r = api("promoteChatMember", chat_id=chat_id, user_id=tgt,
+                        **(PROMOTE_PERMS if cmd == "/promote" else DEMOTE_PERMS))
+                title = " ".join(rest)[:16]
+                if cmd == "/promote" and title and _ok(r):
+                    api("setChatAdministratorCustomTitle", chat_id=chat_id, user_id=tgt,
+                        custom_title=title)
+                send(chat_id, (f"👑 Promoted{' — title: ' + title if title else ''}."
+                               if cmd == "/promote" else "👑 Demoted — admin rights hat gaye.")
+                     if _ok(r) else "❌ Fail — bot ko Add Admins right chahiye, aur target member ho.")
+                log_admin(f"{cmd} user {tgt} chat {chat_id} by {uid}", conn, chat_id, uid, tgt, cmd)
+        elif cmd == "/title":
+            who = tgt or uid
+            title = " ".join(rest if tgt else args)
+            if not title or len(title) > 16:
+                send(chat_id, "Use: /title naam (max 16 characters; reply karke kisi admin ka bhi).")
+            else:
+                r = api("setChatAdministratorCustomTitle", chat_id=chat_id, user_id=who,
+                        custom_title=title)
+                send(chat_id, f"🏷️ Title set: {title}" if _ok(r) else
+                     "❌ Title fail — wo admin ho aur bot ko Add Admins right ho.")
+        elif cmd == "/zombies":
+            rows = conn.execute("SELECT user_id,first_name,status FROM members WHERE chat_id=? "
+                                "AND status='member' LIMIT 100", (chat_id,)).fetchall()
+            zombies = []
+            for member_id, name, _status in rows:
+                reason = zombie_reason({"user_id": member_id},
+                                       api("getChatMember", chat_id=chat_id, user_id=member_id))
+                if reason:
+                    zombies.append((member_id, name, reason))
+            clean = bool(args and args[0].lower() == "clean")
+            if clean:
+                for member_id, _name, reason in zombies:
+                    if reason == "deleted account":
+                        api("banChatMember", chat_id=chat_id, user_id=member_id)
+                    conn.execute("DELETE FROM members WHERE chat_id=? AND user_id=?",
+                                 (chat_id, member_id))
+                conn.commit()
+                log_admin(f"Zombies clean {len(zombies)} chat {chat_id} by {uid}",
+                          conn, chat_id, uid, 0, "zombies")
+            send(chat_id, card("🧟 Zombies", [
+                f"Recorded members checked: {len(rows)} · Zombies mile: {len(zombies)}",
+                *[f"• `{z}` {n or ''} — {r}" for z, n, r in zombies[:10]],
+                "🧹 Records clean ho gaye." if clean and zombies else
+                "Clean karne ke liye: /zombies clean" if zombies else "Sab saaf hai. ✅",
+                "Note: Bot API poori member list nahi deta — sirf bot ke recorded members check hote hain."]))
+        elif cmd in ("/blockword", "/unblockword"):
+            if not args:
+                send(chat_id, f"Use: {cmd} word")
+            else:
+                w = add_blockword(conn, chat_id, args[0], on=(cmd == "/blockword"))
+                send(chat_id, f"🚫 '{w}' blocklist mein {'add ho gaya' if cmd == '/blockword' else 'se hat gaya'}."
+                     f" Action: {get_setting(conn,chat_id,'block_action','delete')}")
+        elif cmd == "/blocklist":
+            words = blockwords(conn, chat_id)
+            send(chat_id, card("🚫 Blocklist", [
+                "Words: " + (", ".join(words) if words else "khaali hai"),
+                f"Action: {get_setting(conn,chat_id,'block_action','delete')}"
+                " (badlo: /blockaction delete|warn|mute|ban)",
+                "Approved/admin exempt hain."]))
+        elif cmd == "/blockaction":
+            val = args[0].lower() if args else ""
+            if val in ("delete", "warn", "mute", "ban"):
+                set_setting(conn, chat_id, "block_action", val)
+            send(chat_id, f"🚫 Block action: {get_setting(conn,chat_id,'block_action','delete')}"
+                          " — set: /blockaction delete|warn|mute|ban")
+        elif cmd in ("/disable", "/enable"):
+            name = (args[0].lower().lstrip("/") if args else "")
+            if name not in COMMAND_NAMES:
+                send(chat_id, f"Use: {cmd} rank (sahi command naam do, /commands dekho)")
+            elif name in CORE_CMDS:
+                send(chat_id, f"🚫 /{name} core command hai, disable nahi hoga (lockout se bachne ke liye).")
+            else:
+                cur = set_disabled(conn, chat_id, name, cmd == "/disable")
+                send(chat_id, f"{'🚫' if cmd == '/disable' else '✅'} /{name} "
+                              f"{'disabled' if cmd == '/disable' else 'enabled'}."
+                              f" Band list: {', '.join(cur) or 'khaali'}")
+                log_admin(f"{cmd} {name} chat {chat_id} by {uid}", conn, chat_id, uid, 0, cmd)
+        elif cmd == "/disabled":
+            cur = disabled_cmds(conn, chat_id)
+            send(chat_id, card("🚫 Disabled Commands",
+                 [" ".join("/" + c for c in cur)] if cur else ["Koi command band nahi hai."]))
+        elif cmd == "/invite":
+            hours = int(args[0]) if args and args[0].isdigit() else 24
+            r = api("createChatInviteLink", chat_id=chat_id, name="Sentinel invite",
+                    expire_date=int(time.time()) + hours * 3600)
+            link = ((r or {}).get("result") or {}).get("invite_link", "")
+            send(chat_id, f"🔗 Invite link ({hours}h valid):\n{link}" if link else
+                 "❌ Link fail — bot ko Invite Users right do.")
+            if link:
+                log_admin(f"Invite link chat {chat_id} by {uid} {hours}h", conn, chat_id, uid, 0, "invite")
     elif cmd:
         close = difflib.get_close_matches(cmd[1:], COMMAND_NAMES, n=1, cutoff=0.6)
         hint = f" Kya aapka matlab /{close[0]} tha?" if close else ""
         send(chat_id, f"❓ Unknown command {cmd}.{hint}",
              reply_markup=_kb([HOME_ROW]))
     elif not cmd:
-        # automated guard (groups, non-admin): delete + escalating strikes
-        if chat.get("type") in ("group", "supergroup") and uid != OWNER_ID and not is_admin(chat_id, uid):
+        # AFK: apna message = wapas aa gaye
+        if not edited:
+            was_afk = clear_afk(conn, uid)
+            if was_afk:
+                mins = max(0, int((time.time() - was_afk["since"]) // 60))
+                send(chat_id, f"👋 Welcome back, {user.get('first_name','shinobi')}! "
+                              f"AFK hat gaya ({mins} min baad).", reply=False)
+        # automated guard (groups, non-admin, non-approved): delete + escalating strikes
+        if chat.get("type") in ("group", "supergroup") and uid != OWNER_ID \
+                and not is_approved(conn, chat_id, uid) and not is_admin(chat_id, uid):
             m=member_row(conn,chat_id,uid)
             is_new=bool(m and m["joined_at"] and time.time()-m["joined_at"] < NEW_MEMBER_LINK_HOURS*3600 and not m["verified"])
             # night mode: raat ko non-admin message delete (strike nahi)
@@ -1187,6 +1652,24 @@ def handle(msg, conn, edited=False):
             slow_secs=int(get_setting(conn,chat_id,"slow","0") or 0)
             if slow_guard.check(chat_id,uid,slow_secs):
                 api("deleteMessage",chat_id=chat_id,message_id=msg["message_id"]); return
+            blocked=match_blockword(conn,chat_id,text)
+            if blocked:
+                action=get_setting(conn,chat_id,"block_action","delete")
+                api("deleteMessage",chat_id=chat_id,message_id=msg["message_id"])
+                note=""
+                if action=="warn":
+                    note=f" Warn {add_warn(conn,chat_id,uid,1)}/3."
+                elif action=="mute":
+                    api("restrictChatMember",chat_id=chat_id,user_id=uid,
+                        permissions={"can_send_messages":False},until_date=int(time.time())+3600)
+                    note=" 1 ghanta mute."
+                elif action=="ban":
+                    api("banChatMember",chat_id=chat_id,user_id=uid); note=" Banned."
+                log_admin(f"Blockword '{blocked}' chat {chat_id} user {uid} -> {action}",
+                          conn,chat_id,0,uid,"blocklist")
+                send(chat_id,f"🚫 {user.get('first_name','')}, ye word blocklist mein hai.{note}",
+                     reply=False)
+                return
             reason=spam_reason(text,is_new_member=is_new,
                                antilink=get_setting(conn,chat_id,"antilink")=="on" or raid_guard.in_raid(chat_id))
             if reason in ("link","new-member promo") and \
@@ -1207,6 +1690,20 @@ def handle(msg, conn, edited=False):
                 send(chat_id,f"🛡️ {user.get('first_name','')}, {reason} allowed nahi. Strike {strikes} — {action}."
                      + (f" ({secs//60} min)" if secs else "")+" /rules dekho.", reply=False)
                 return
+        if not edited:  # AFK auto-reply: reply ya @mention par, 60s cooldown
+            afk_rows=[]
+            if target and target != uid:
+                row=get_afk(conn,target)
+                if row: afk_rows.append(row)
+            for name in re.findall(r"@([A-Za-z0-9_]{3,})", text):
+                row=get_afk(conn,username=name)
+                if row and row["user_id"] != uid and row not in afk_rows:
+                    afk_rows.append(row)
+            for row in afk_rows[:2]:
+                key=(chat_id,row["user_id"])
+                if time.time()-_afk_cooldown.get(key,0) >= 60:
+                    _afk_cooldown[key]=time.time()
+                    send(chat_id, afk_text(row), reply=False)
         if text.startswith("#") and len(text)>1:
             note=get_note(conn,chat_id,text[1:].split()[0])
             if note: send(chat_id,note)
@@ -1216,6 +1713,33 @@ def handle(msg, conn, edited=False):
         gain = xp_for_message(text)
         if gain:
             add_xp(conn, uid, gain, user.get("first_name", ""))
+
+def handle(msg, conn, edited=False):
+    """PM /connect: admin command PM se connected group par chalao, reply PM mein."""
+    chat = msg.get("chat", {}); text = msg.get("text", "") or ""
+    uid = (msg.get("from") or {}).get("id")
+    cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+    if chat.get("type") == "private" and cmd[1:] in CONNECTABLE and uid:
+        target_chat = get_connection(conn, uid)
+        if not target_chat:
+            _REPLY_CTX.clear(); _REPLY_CTX.update(chat_id=chat.get("id"),
+                                                  message_id=msg.get("message_id"))
+            send(chat.get("id"), "🔌 PM se group manage karne ke liye pehle group mein "
+                                 "/connect likho, phir PM mein /connect chat_id bhejo.")
+            return
+        if uid != OWNER_ID and not is_admin(target_chat, uid):
+            clear_connection(conn, uid)
+            send(chat.get("id"), "❌ Tum ab us group ke admin nahi ho — connection hat gaya.")
+            return
+        routed = dict(msg)
+        routed["chat"] = {"id": target_chat, "type": "supergroup"}
+        _SEND_REDIRECT[target_chat] = chat.get("id")
+        try:
+            _handle(routed, conn, edited=edited)
+        finally:
+            _SEND_REDIRECT.pop(target_chat, None)
+        return
+    _handle(msg, conn, edited=edited)
 
 def edit_menu(msg, text, keyboard):
     """Submenu = wahi message edit, naya message nahi (mix band)."""

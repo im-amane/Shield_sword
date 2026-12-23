@@ -15,7 +15,7 @@ GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks 
   Admin submenu: Settings (tap = on/off), Locks, Members, Logs, Raid Mode.
   About → 🛡️ Protection page. `/commands` = compact naam-only list.
 - **Bot profile auto-set on startup**: name, about/description, short description
-  aur poora command menu (64 commands, default/private/group/admin scopes).
+  aur poora command menu (95 commands, default/private/group/admin scopes).
   Note: bot ki apni profile photo sirf BotFather se lagti hai (`/setuserpic`);
   Bot API se nahi badalti. Logo `assets_data.py` mein embedded hai — file chahiye to:
   `python3 -c "import assets_data,base64;open('logo.jpg','wb').write(base64.b64decode(assets_data.LOGO_JPG_B64))"`
@@ -35,6 +35,14 @@ GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks 
   `/rank`, `/top`, `/anime <name>` (AniList, API key nahi chahiye),
   notes (`/save`, `#naam`), keyword filters, custom rules/welcome/goodbye,
   poll, giveaway (auto-draw), reminders, `/report` → owner + admin log.
+- **Approvals + federation + AFK + aur** (original code): `/approve` wale members
+  guard/locks/captcha se exempt; federation (`/newfed`, `/joinfed`, `/fban`) se ek
+  ban sab linked groups mein lagta hai aur join par bhi block hota hai; `/afk`
+  mention/reply par auto-reply deta hai; pin/unpin, promote/demote + custom title,
+  blocklist words with action (`delete|warn|mute|ban`), per-chat command
+  disable/enable (core commands lockout-proof), PM `/connect` se group management,
+  ban `/appeal` → owner, `/invite` link, `/stats`, aur `/zombies` cleanup
+  (note: Bot API poori member list nahi deta, sirf recorded members check hote hain).
 - **Records**: har member recorded (join/last-seen/messages/status/verified),
   `/member`, admin `/members`, audit log + optional `ADMIN_LOG_CHAT_ID` channel,
   admin `/logs`, owner `/panel`.
@@ -43,7 +51,7 @@ GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks 
 - `/id` Chat ID + User ID copyable dikhata hai — ye PR #32 ka kaam pura karta hai
   (uska photo-caption code ab main par hai hi nahi); PR #32 close kar sakte ho.
 
-## Commands (64)
+## Commands (95)
 
 ### 👤 Sab ke liye
 | Command | Kaam |
@@ -71,6 +79,12 @@ GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks 
 | `/remind` | Reminder lagao - /remind 10m text |
 | `/reminders` | Apne pending reminders |
 | `/join` | Giveaway join karo - /join id |
+
+| `/afk` | AFK set karo - /afk reason (mention par auto-reply) |
+| `/stats` | Group / apni stats dekho |
+| `/appeal` | Ban appeal bhejo - /appeal reason |
+| `/connect` | PM se group manage - /connect chat_id |
+| `/disconnect` | PM group connection hatao |
 
 Alias: `/dp` = `/photo` (menu mein nahi, phir bhi chalta hai).
 
@@ -114,6 +128,32 @@ Alias: `/dp` = `/photo` (menu mein nahi, phir bhi chalta hai).
 | `/unallow` | Admin: allowlist se hatao |
 | `/allowlist` | Admin: allowed domains dekho |
 
+| `/approve` | Admin: approve karo (reply/id) - guard se chhoot |
+| `/unapprove` | Admin: approval hatao (reply/id) |
+| `/approved` | Admin: approved members list |
+| `/pin` | Admin: message pin karo (reply) |
+| `/unpin` | Admin: unpin karo (reply ya /unpin all) |
+| `/pinned` | Admin: pinned message dekho |
+| `/promote` | Admin: admin banao (reply/id) + optional title |
+| `/demote` | Admin: admin hatao (reply/id) |
+| `/title` | Admin: custom title set karo (reply) - /title naam |
+| `/zombies` | Admin: deleted/left recorded members - /zombies clean |
+| `/blockword` | Admin: word block karo - /blockword word |
+| `/unblockword` | Admin: blocked word hatao |
+| `/blocklist` | Admin: blocked words + action dekho |
+| `/blockaction` | Admin: block action - delete|warn|mute|ban |
+| `/disable` | Admin: command band karo - /disable rank |
+| `/enable` | Admin: command chalu karo - /enable rank |
+| `/disabled` | Admin: band commands list |
+| `/invite` | Admin: invite link banao - /invite [hours] |
+| `/newfed` | Admin: federation banao - /newfed naam |
+| `/joinfed` | Admin: federation join karo - /joinfed fed_id |
+| `/leavefed` | Admin: federation chhodo |
+| `/fedinfo` | Admin: federation info - /fedinfo [fed_id] |
+| `/fban` | Admin: federation ban (reply/id) - sab fed groups block |
+| `/unfban` | Admin: federation ban hatao (reply/id) |
+| `/fbans` | Admin: federation ban list |
+
 ### 👑 Owner
 | Command | Kaam |
 |---|---|
@@ -122,6 +162,8 @@ Alias: `/dp` = `/photo` (menu mein nahi, phir bhi chalta hai).
 | `/gban` | Owner: global ban (reply) - har group block |
 | `/ungban` | Owner: global ban hatao (reply) |
 | `/gbans` | Owner: global ban list |
+
+| `/appeals` | Owner: pending ban appeals - /appeals done id |
 
 ## Setup
 1. BotFather mein bot banao (`/newbot`), token lo. Group Privacy **off** karo

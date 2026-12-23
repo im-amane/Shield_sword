@@ -414,3 +414,165 @@ class CompletionFixes(unittest.TestCase):
             if var in ("WELCOME_PHOTO_URL", "PROFILE_PHOTO_URL"):
                 continue  # legacy aliases, README mein documented
             self.assertIn(var + "=", env_example, f".env.example mein {var} missing")
+
+class NewFeatures(unittest.TestCase):
+    """Approvals/federation/AFK/pin/promote/blocklist/disable/connect/appeal/stats."""
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        main.OWNER_ID=7
+        def fake(method,**kw):
+            self.calls.append((method,kw))
+            result={"username":"sentinel_bot",
+                    "status":"administrator" if kw.get("user_id")==7 else "member",
+                    "invite_link":"https://t.me/+testlink",
+                    "pinned_message":{"message_id":3,"text":"pinned wala"}}
+            return {"ok":True,"result":result}
+        main.api=fake
+        self.c=main.db()
+    def tearDown(self):
+        main.api=self.orig_api; main.OWNER_ID=self.orig_owner
+        main._REPLY_CTX.clear(); main._afk_cooldown.clear(); main._SEND_REDIRECT.clear()
+    def msg(self,text,uid=7,mid=10,chat_id=-5,chat_type="supergroup",**extra):
+        m={"message_id":mid,"chat":{"id":chat_id,"type":chat_type},
+           "from":{"id":uid,"first_name":"Amane" if uid==7 else "New",
+                   "username":"amane" if uid==7 else "newbie"},"text":text}
+        m.update(extra); return m
+    def sent(self):
+        return [kw for m,kw in self.calls if m=="sendMessage"]
+    def methods(self):
+        return [m for m,_ in self.calls]
+    def test_approve_exempts_guard_and_locks(self):
+        main.handle(self.msg("/approve 8"),self.c)
+        self.assertTrue(main.is_approved(self.c,-5,8))
+        self.calls.clear()
+        main.handle(self.msg("join t.me/x",uid=8,mid=11),self.c)  # link, par approved
+        self.assertNotIn("deleteMessage",self.methods())
+        main.handle(self.msg("/unapprove 8",mid=12),self.c)
+        self.assertFalse(main.is_approved(self.c,-5,8))
+        self.calls.clear()
+        main.handle(self.msg("join t.me/x",uid=8,mid=13),self.c)
+        self.assertIn("deleteMessage",self.methods())  # guard phir laga
+        main.handle(self.msg("/approved",mid=14),self.c)
+        self.assertIn("Approved",self.sent()[-1]["text"])
+    def test_federation_shared_ban(self):
+        main.handle(self.msg("/newfed Ani Fed"),self.c)
+        fed=main.chat_federation(self.c,-5)
+        self.assertIsNotNone(fed)
+        main.join_federation(self.c,fed["fed_id"],-6)  # dusra linked group
+        self.calls.clear()
+        main.handle(self.msg("/fban 42 spam hai",mid=11),self.c)
+        bans=[kw["chat_id"] for m,kw in self.calls if m=="banChatMember"]
+        self.assertEqual(sorted(bans),[-6,-5])  # dono groups mein ban
+        self.assertTrue(main.is_fed_banned(self.c,-6,42))
+        # join par bhi block
+        self.calls.clear()
+        main.handle({"message_id":12,"chat":{"id":-6,"type":"supergroup"},
+                     "from":{"id":1,"first_name":"Admin"},
+                     "new_chat_members":[{"id":42,"first_name":"Bad","is_bot":False}]},self.c)
+        self.assertIn("banChatMember",self.methods())
+        main.handle(self.msg("/fbans",mid=13),self.c)
+        self.assertIn("42",self.sent()[-1]["text"])
+        main.handle(self.msg("/unfban 42",mid=14),self.c)
+        self.assertFalse(main.is_fed_banned(self.c,-5,42))
+        main.handle(self.msg("/fedinfo",mid=15),self.c)
+        self.assertIn("Ani Fed",self.sent()[-1]["text"])
+        main.handle(self.msg("/leavefed",mid=16),self.c)
+        self.assertIsNone(main.chat_federation(self.c,-5))
+    def test_afk_auto_reply_and_clear(self):
+        main.handle(self.msg("/afk chai peene gaya",uid=8),self.c)
+        self.assertIsNotNone(main.get_afk(self.c,8))
+        main.handle(self.msg("@newbie kahan ho",uid=9,mid=11),self.c)
+        self.assertTrue(any("AFK hai" in kw["text"] and "chai" in kw["text"]
+                            for kw in self.sent()))
+        main.handle(self.msg("wapas aa gaya",uid=8,mid=12),self.c)
+        self.assertIsNone(main.get_afk(self.c,8))
+        self.assertTrue(any("Welcome back" in kw["text"] for kw in self.sent()))
+    def test_pin_promote_title_invite(self):
+        reply={"message_id":3,"from":{"id":8,"first_name":"New"}}
+        main.handle(self.msg("/pin",reply_to_message=reply),self.c)
+        pin=[kw for m,kw in self.calls if m=="pinChatMessage"][-1]
+        self.assertEqual(pin["message_id"],3)
+        main.handle(self.msg("/pinned",mid=11),self.c)
+        self.assertIn("pinned wala",self.sent()[-1]["text"])
+        main.handle(self.msg("/unpin all",mid=12),self.c)
+        self.assertIn("unpinAllChatMessages",self.methods())
+        main.handle(self.msg("/promote 8 Jonin",mid=13),self.c)
+        promo=[kw for m,kw in self.calls if m=="promoteChatMember"][-1]
+        self.assertTrue(promo["can_delete_messages"])
+        title=[kw for m,kw in self.calls if m=="setChatAdministratorCustomTitle"][-1]
+        self.assertEqual(title["custom_title"],"Jonin")
+        main.handle(self.msg("/demote 8",mid=14),self.c)
+        promo=[kw for m,kw in self.calls if m=="promoteChatMember"][-1]
+        self.assertFalse(promo["can_delete_messages"])
+        main.handle(self.msg("/title Hokage",mid=15),self.c)
+        title=[kw for m,kw in self.calls if m=="setChatAdministratorCustomTitle"][-1]
+        self.assertEqual((title["user_id"],title["custom_title"]),(7,"Hokage"))
+        main.handle(self.msg("/invite 48",mid=16),self.c)
+        self.assertIn("t.me/+testlink",self.sent()[-1]["text"])
+    def test_blocklist_action_and_disable_enable(self):
+        main.handle(self.msg("/blockword bakwas"),self.c)
+        main.handle(self.msg("/blockaction mute",mid=11),self.c)
+        self.calls.clear()
+        main.handle(self.msg("ye bakwas hai",uid=8,mid=12),self.c)
+        self.assertIn("deleteMessage",self.methods())
+        self.assertIn("restrictChatMember",self.methods())  # mute action
+        main.handle(self.msg("/blocklist",mid=13),self.c)
+        self.assertIn("bakwas",self.sent()[-1]["text"])
+        main.handle(self.msg("/unblockword bakwas",mid=14),self.c)
+        self.assertEqual(main.blockwords(self.c,-5),[])
+        main.handle(self.msg("/disable rank",mid=15),self.c)
+        self.assertEqual(main.disabled_cmds(self.c,-5),["rank"])
+        main.handle(self.msg("/rank",uid=8,mid=16),self.c)
+        self.assertIn("disabled",self.sent()[-1]["text"])
+        main.handle(self.msg("/disable help",mid=17),self.c)  # core lockout-proof
+        self.assertNotIn("help",main.disabled_cmds(self.c,-5))
+        main.handle(self.msg("/enable rank",mid=18),self.c)
+        main.handle(self.msg("/rank",uid=8,mid=19),self.c)
+        self.assertIn("XP:",self.sent()[-1]["text"])
+    def test_connect_pm_manage_group(self):
+        main.handle(self.msg("/connect",chat_id=99,chat_type="private"),self.c)
+        self.assertIn("/connect",self.sent()[-1]["text"])
+        main.handle(self.msg("/settings",mid=11,chat_id=99,chat_type="private"),self.c)
+        self.assertIn("PM se group manage",self.sent()[-1]["text"])  # bina connect hint
+        main.handle(self.msg("/connect -5",mid=12,chat_id=99,chat_type="private"),self.c)
+        self.assertEqual(main.get_connection(self.c,7),-5)
+        main.handle(self.msg("/settings",mid=13,chat_id=99,chat_type="private"),self.c)
+        last=self.sent()[-1]
+        self.assertEqual(last["chat_id"],99)  # reply PM mein, group mein nahi
+        self.assertIn("Sentinel Settings",last["text"])
+        main.handle(self.msg("/disconnect",mid=14,chat_id=99,chat_type="private"),self.c)
+        self.assertIsNone(main.get_connection(self.c,7))
+    def test_appeal_stats_zombies(self):
+        main.handle(self.msg("/appeal galti ho gayi",uid=8,chat_id=88,chat_type="private"),self.c)
+        self.assertEqual(len(main.pending_appeals(self.c)),1)
+        self.assertTrue(any(kw["chat_id"]==7 for kw in self.sent()))  # owner ko gaya
+        main.handle(self.msg("/appeals",mid=11,chat_id=99,chat_type="private"),self.c)
+        self.assertIn("galti",self.sent()[-1]["text"])
+        main.handle(self.msg("/appeals done 1",mid=12,chat_id=99,chat_type="private"),self.c)
+        self.assertEqual(main.pending_appeals(self.c),[])
+        main.upsert_member(self.c,-5,{"id":8,"first_name":"New"},count_msg=True)
+        main.handle(self.msg("/stats",uid=8,mid=13),self.c)
+        self.assertIn("Group Stats",self.sent()[-1]["text"])
+        main.handle(self.msg("/stats",uid=8,mid=14,chat_id=88,chat_type="private"),self.c)
+        self.assertIn("Tumhari Stats",self.sent()[-1]["text"])
+        # zombies: left member record clean
+        self.assertEqual(main.zombie_reason({},{"result":{"status":"left"}}),"left")
+        self.assertEqual(main.zombie_reason({},{"result":{"status":"member","user":{"first_name":""}}}),
+                         "deleted account")
+        orig=main.api
+        main.api=lambda method,**kw:(self.calls.append((method,kw)),
+            {"ok":True,"result":{"status":"left" if kw.get("user_id")==8 else "administrator"}})[1]
+        try:
+            main.handle(self.msg("/zombies clean",mid=15),self.c)
+        finally:
+            main.api=orig
+        self.assertIn("Zombies",self.sent()[-1]["text"])
+        self.assertIn("Bot API poori member list nahi deta",self.sent()[-1]["text"])
+        self.assertIsNone(main.member_row(self.c,-5,8))
+    def test_new_commands_registered(self):
+        for needed in ("approve","unapprove","approved","newfed","joinfed","fban","unfban",
+                       "afk","pin","unpin","promote","demote","title","zombies","blockword",
+                       "blocklist","blockaction","disable","enable","connect","appeal",
+                       "invite","stats"):
+            self.assertIn(needed,main.COMMAND_NAMES)
+        self.assertLessEqual(len(main.COMMANDS),100)  # Telegram command menu limit
