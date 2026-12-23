@@ -9,7 +9,11 @@ ADMIN_LOG_CHAT_ID, BAD_WORDS, RAID_WARN_JOINS, RAID_JOINS, RAID_WINDOW_SECONDS,
 CAPTCHA_SECONDS, NEW_MEMBER_LINK_HOURS, BACKUP_DIR, BACKUP_KEEP, BACKUP_INTERVAL_HOURS.
 Secrets live only in host env vars - never in chat or GitHub.
 """
-import glob, hashlib, json, os, random, re, sqlite3, time, urllib.request, urllib.error, uuid
+import base64, difflib, glob, hashlib, json, os, random, re, sqlite3, time, urllib.request, urllib.error, uuid
+try:
+    from assets_data import BANNER_JPG_B64, LOGO_JPG_B64
+except Exception:  # assets optional - text fallback everywhere
+    BANNER_JPG_B64 = LOGO_JPG_B64 = ""
 from collections import defaultdict, deque
 
 TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -30,6 +34,10 @@ NEW_MEMBER_LINK_HOURS=_env_int("NEW_MEMBER_LINK_HOURS",24)
 BACKUP_DIR=os.environ.get("BACKUP_DIR","backups")
 BACKUP_KEEP=_env_int("BACKUP_KEEP",7)
 BACKUP_INTERVAL_HOURS=_env_int("BACKUP_INTERVAL_HOURS",24)
+# Photo overrides: Telegram file_id, https URL, or local path. Empty = embedded Ani World art.
+WELCOME_BANNER=os.environ.get("WELCOME_BANNER","") or os.environ.get("WELCOME_PHOTO_URL","")
+BOT_PROFILE_PHOTO=os.environ.get("BOT_PROFILE_PHOTO","") or os.environ.get("PROFILE_PHOTO_URL","")
+BOT_USERNAME=os.environ.get("BOT_USERNAME","").lstrip("@")
 LINK_RE = re.compile(r"(https?://|t\.me/|www\.)", re.I)
 
 RULES = ("🛡️ Ani World Rules\n"
@@ -253,8 +261,78 @@ def api(method, **params):
         print(f"[api] {method} error: {e}", flush=True)
         return None
 
+_REPLY_CTX = {}  # {chat_id, message_id} - current message being handled, for threaded replies
+def _reply_kw(chat_id, kw):
+    if kw.pop("reply", True) and "reply_parameters" not in kw \
+            and _REPLY_CTX.get("chat_id") == chat_id and _REPLY_CTX.get("message_id"):
+        kw["reply_parameters"] = {"message_id": _REPLY_CTX["message_id"],
+                                  "allow_sending_without_reply": True}
+    return kw
 def send(chat_id, text, **kw):
-    return api("sendMessage", chat_id=chat_id, text=text, **kw)
+    return api("sendMessage", chat_id=chat_id, text=text, **_reply_kw(chat_id, kw))
+def _multipart(method, fields, file_field, filename, data, ctype="image/jpeg"):
+    if not TOKEN: return None
+    boundary = "sentinel" + uuid.uuid4().hex
+    body = b""
+    for k, v in fields.items():
+        if v is None: continue
+        if not isinstance(v, str): v = json.dumps(v)
+        body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").encode()
+    body += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; "
+             f"filename=\"{filename}\"\r\nContent-Type: {ctype}\r\n\r\n").encode() + data
+    body += f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/{method}", data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r: return json.loads(r.read())
+    except Exception as e:
+        print(f"[api] {method} error: {e}", flush=True); return None
+def _photo_bytes(photo):
+    """bytes | local path -> bytes; URL/file_id str -> None (send as-is)."""
+    if isinstance(photo, (bytes, bytearray)): return bytes(photo)
+    if isinstance(photo, str) and photo and not photo.startswith(("http://", "https://")) \
+            and os.path.isfile(photo):
+        with open(photo, "rb") as f: return f.read()
+    return None
+def send_photo(chat_id, photo, caption="", **kw):
+    """Photo ke saath reply. photo = bytes | local path | URL | Telegram file_id."""
+    kw = _reply_kw(chat_id, kw)
+    caption = (caption or "")[:1024]  # Telegram caption limit
+    data = _photo_bytes(photo)
+    if data:
+        return _multipart("sendPhoto", {"chat_id": chat_id, "caption": caption, **kw},
+                          "photo", "ani-world.jpg", data)
+    if photo:
+        return api("sendPhoto", chat_id=chat_id, photo=photo, caption=caption, **kw)
+    return None
+def _ok(result):
+    return bool(result and result.get("ok"))
+def banner_photo():
+    return WELCOME_BANNER or (base64.b64decode(BANNER_JPG_B64) if BANNER_JPG_B64 else "")
+def logo_photo():
+    return BOT_PROFILE_PHOTO or (base64.b64decode(LOGO_JPG_B64) if LOGO_JPG_B64 else "")
+def send_banner(chat_id, caption, **kw):
+    """Welcome/about banner photo reply; photo fail ho to text fallback."""
+    if _ok(send_photo(chat_id, banner_photo(), caption, **kw)): return True
+    send(chat_id, caption, **kw); return False
+def profile_photo_file_id(user_id, api_func=None):
+    r = (api_func or api)("getUserProfilePhotos", user_id=user_id, offset=0, limit=1)
+    try:
+        sizes = r["result"]["photos"][0]
+        return sizes[-1]["file_id"]  # largest size
+    except Exception:
+        return ""
+def profile_caption(conn, chat_id, user):
+    """Profile photo caption: member details, record na ho to naam + IDs."""
+    if member_row(conn, chat_id, user.get("id")):
+        return member_text(conn, chat_id, user.get("id"))
+    name = user.get("first_name", "shinobi")
+    return f"🖼️ {name}\n" + id_text(chat_id, user.get("id"), user.get("username", ""))
+def send_profile_photo(chat_id, user_id, caption, **kw):
+    """Member ki profile photo ke saath reply; photo na ho to text reply."""
+    fid = profile_photo_file_id(user_id)
+    if fid and _ok(send_photo(chat_id, fid, caption, **kw)): return True
+    send(chat_id, caption, **kw); return False
 
 def is_admin(chat_id, user_id):
     if user_id == OWNER_ID:
@@ -270,19 +348,9 @@ def log_admin(text, conn=None, chat_id=0, actor=0, target=0, action="log"):
         send(int(ADMIN_LOG_CHAT_ID), "🛡️ "+text)
 
 def send_document(chat_id, path, caption=""):
-    if not TOKEN: return None
-    boundary="sentinel"+uuid.uuid4().hex
-    with open(path,"rb") as f: data=f.read()
-    body=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat_id}\r\n"
-          f"--{boundary}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{caption}\r\n"
-          f"--{boundary}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"{os.path.basename(path)}\"\r\n"
-          "Content-Type: application/octet-stream\r\n\r\n").encode()+data+f"\r\n--{boundary}--\r\n".encode()
-    req=urllib.request.Request(f"https://api.telegram.org/bot{TOKEN}/sendDocument",data=body,
-        headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
-    try:
-        with urllib.request.urlopen(req,timeout=60) as r: return json.loads(r.read())
-    except Exception as e:
-        print(f"[api] sendDocument error: {e}",flush=True); return None
+    with open(path, "rb") as f: data = f.read()
+    return _multipart("sendDocument", {"chat_id": chat_id, "caption": caption},
+                      "document", os.path.basename(path), data, "application/octet-stream")
 
 def anime_search(query):
     """AniList GraphQL, no key needed."""
@@ -301,11 +369,96 @@ def anime_search(query):
     desc = re.sub("<[^>]+>", "", m.get("description") or "")[:300]
     return f"🎌 {t}\nScore: {m.get('averageScore')}/100 · Episodes: {m.get('episodes')} · {m.get('status')}\n{desc}\n{m.get('siteUrl','')}"
 
-HELP = ("🛡️ Sentinel commands\n/start /rules /id /rank /top /anime <name> /member (reply)\n"
-        "/report (reply karke) - admin ko report\n"
-        "Admin: /warn /unwarn /mute /unmute /ban /kick /unban /purge /members /logs\n"
-        "Admin: /raidmode on|off|status /settings /antilink on|off /captcha on|off\n"
-        "Owner: /panel /backup")
+# ---------- bot identity, about, command menu ----------
+BOT_NAME = "Sentinel🛡️剣 · Ani World"
+BOT_SHORT_DESCRIPTION = ("Ani World group protection & management: automated guard, captcha, "
+                         "moderation, member details and XP ranks.")  # <=120 chars (Telegram limit)
+BOT_DESCRIPTION = ("🛡️ Sentinel — Ani World\'s automated guardian.\n\n"
+    "Protection + group management, bina kahe group ka dhyaan rakhta hai: welcome banner + captcha, "
+    "raid guard, anti-spam/link/flood guard with escalating strikes, moderation, member details, "
+    "admin logs and automatic backups.\n\n"
+    "Members ke liye: /rules, /rank, /top, /anime, /photo. Poori command list ke liye /help bhejo.")
+ABOUT = ("🛡️ Sentinel🛡️剣 — Ani World Security & Management\n\n"
+    "Main Ani World ka automated protection bot hoon. Group mein bina kahe dhyaan rakhta hoon:\n"
+    "• Welcome banner photo + captcha verification\n"
+    "• Raid guard + anti-spam/link/flood guard (warn → mute → ban)\n"
+    "• Moderation: warn/mute/ban/kick/purge\n"
+    "• Member details, profile photo, admin log, auto backup\n"
+    "• XP ranks: Genin → Chunin → Jonin → Hokage, /anime search\n\n"
+    "Commands dekhne ke liye /help, rules ke liye /rules.")
+# (command, description) - registered with setMyCommands, shown in Telegram command menu
+COMMANDS = [
+    ("start", "Bot shuru karo - welcome banner + menu"),
+    ("help", "Saare commands ki list"),
+    ("commands", "Saare commands ki list"),
+    ("about", "Bot ke baare mein information"),
+    ("info", "Bot ke baare mein information"),
+    ("rules", "Ani World group rules"),
+    ("id", "Chat ID + User ID (profile photo ke saath)"),
+    ("photo", "Profile photo dekho (reply karke kisi ki bhi)"),
+    ("profile", "Apni / reply wale member ki profile photo + details"),
+    ("member", "Member details (reply karke)"),
+    ("whois", "Member details (reply karke)"),
+    ("rank", "Apna XP aur rank"),
+    ("top", "Top XP members"),
+    ("anime", "Anime search - /anime naruto"),
+    ("report", "Message par reply karke admin ko report"),
+    ("warn", "Admin: warn do (reply) - 3 warn = 1h mute"),
+    ("unwarn", "Admin: ek warn hatao (reply)"),
+    ("mute", "Admin: mute karo (reply)"),
+    ("unmute", "Admin: unmute karo (reply)"),
+    ("ban", "Admin: ban karo (reply)"),
+    ("kick", "Admin: kick karo (reply)"),
+    ("unban", "Admin: unban karo (reply)"),
+    ("purge", "Admin: reply se yahan tak messages delete"),
+    ("members", "Admin: recorded members list"),
+    ("logs", "Admin: recent admin/guard log"),
+    ("raidmode", "Admin: raid mode on|off|status"),
+    ("settings", "Admin: guard settings dekho"),
+    ("antilink", "Admin: anti-link on|off"),
+    ("captcha", "Admin: captcha on|off"),
+    ("panel", "Owner: bot panel + stats"),
+    ("backup", "Owner: database backup lo"),
+]
+COMMAND_NAMES = [c for c, _ in COMMANDS]
+def commands_text():
+    lines = ["🛡️ Sentinel — saare commands", "", "👤 Sabke liye:"]
+    lines += [f"/{c} — {d}" for c, d in COMMANDS[:15]]
+    lines += ["", "🛡️ Admin ke liye:"]
+    lines += [f"/{c} — {d}" for c, d in COMMANDS[15:28]]
+    lines += ["", "👑 Owner ke liye:"]
+    lines += [f"/{c} — {d}" for c, d in COMMANDS[28:]]
+    return "\n".join(lines)
+HELP = commands_text()
+def about_text():
+    return ABOUT + (f"\n\nMain group: {MAIN_GROUP_URL}" if MAIN_GROUP_URL else "")
+def help_keyboard():
+    return {"inline_keyboard": [
+        [{"text": "📜 Rules", "callback_data": "menu:rules"},
+         {"text": "ℹ️ About", "callback_data": "menu:about"}],
+        [{"text": "🏆 Top XP", "callback_data": "menu:top"},
+         {"text": "🖼️ My Photo", "callback_data": "menu:photo"}],
+        [{"text": "📋 All Commands", "callback_data": "menu:help"}],
+    ]}
+def register_bot_profile(api_func=None):
+    """Set bot name/about/description + command menu in Telegram (startup par)."""
+    global BOT_USERNAME
+    api_func = api_func or api
+    results = {}
+    me = api_func("getMe")
+    if me and me.get("ok"):
+        BOT_USERNAME = (me.get("result") or {}).get("username", "") or BOT_USERNAME
+    results["name"] = api_func("setMyName", name=BOT_NAME)
+    results["description"] = api_func("setMyDescription", description=BOT_DESCRIPTION)
+    results["short_description"] = api_func("setMyShortDescription",
+                                            short_description=BOT_SHORT_DESCRIPTION)
+    cmds = [{"command": c, "description": d} for c, d in COMMANDS]
+    for scope in (None, {"type": "all_private_chats"}, {"type": "all_group_chats"},
+                  {"type": "all_chat_administrators"}):
+        kw = {"commands": cmds}
+        if scope: kw["scope"] = scope
+        results[f"commands:{scope['type'] if scope else 'default'}"] = api_func("setMyCommands", **kw)
+    return results
 
 pending_captcha = {}  # (chat_id,user_id) -> (answer, expiry_ts)
 flood = FloodGuard(); raid_guard = RaidGuard(); dup_guard = DuplicateGuard()
@@ -321,12 +474,13 @@ def sweep_captcha(conn, now=None):
             upsert_member(conn,chat_id,{"id":uid},status="kicked-unverified")
             log_admin(f"Captcha timeout kick chat {chat_id} user {uid}",conn,chat_id,0,uid,"captcha-kick")
 
-def handle(msg, conn):
+def handle(msg, conn, edited=False):
     chat = msg.get("chat", {}); chat_id = chat.get("id")
     user = msg.get("from", {}); uid = user.get("id")
     text = msg.get("text", "") or ""
     if not chat_id or not uid:
         return
+    _REPLY_CTX.clear(); _REPLY_CTX.update(chat_id=chat_id, message_id=msg.get("message_id"))
     # member details: record everyone the bot sees
     if chat.get("type") in ("group","supergroup"):
         upsert_member(conn, chat_id, user, count_msg=bool(text))
@@ -354,12 +508,14 @@ def handle(msg, conn):
         if get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
             pending_captcha[(chat_id, m["id"])] = (ans, time.time()+CAPTCHA_SECONDS)
-            send(chat_id, WELCOME.format(name=m.get("first_name", "shinobi")) +
-                 f"\nVerify: {a} + {b} = ? (jawab likho, {CAPTCHA_SECONDS//60} min, warna kick)")
+            send_banner(chat_id, WELCOME.format(name=m.get("first_name", "shinobi")) +
+                 f"\nVerify: {a} + {b} = ? (jawab likho, {CAPTCHA_SECONDS//60} min, warna kick)",
+                 reply_markup=help_keyboard())
             api("restrictChatMember", chat_id=chat_id, user_id=m["id"], permissions=TEXT_ONLY)
         else:
             upsert_member(conn,chat_id,m,verified=True)
-            send(chat_id, WELCOME.format(name=m.get("first_name", "shinobi")))
+            send_banner(chat_id, WELCOME.format(name=m.get("first_name", "shinobi")),
+                        reply_markup=help_keyboard())
     if (chat_id, uid) in pending_captcha and text.strip().isdigit():
         ans,expiry=pending_captcha.pop((chat_id, uid))
         if int(text.strip()) == ans and time.time()<=expiry:
@@ -370,21 +526,36 @@ def handle(msg, conn):
             return
     if not text:
         return
-    cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+    raw_cmd = text.split()[0] if text.startswith("/") else ""
+    cmd = raw_cmd.split("@")[0].lower()
+    mention = raw_cmd.split("@", 1)[1].lower() if "@" in raw_cmd else ""
+    if mention and BOT_USERNAME and mention != BOT_USERNAME.lower():
+        return  # dusre bot ka command hai
+    if edited and cmd:
+        return  # edited message par command dobara nahi chalega
     args = text.split()[1:]
     reply = msg.get("reply_to_message", {})
     target = (reply.get("from") or {}).get("id")
 
     if cmd == "/start":
         extra = f"\nMain group: {MAIN_GROUP_URL}" if MAIN_GROUP_URL and chat.get("type") == "private" else ""
-        send(chat_id, "🛡️ Sentinel — Ani World's guardian.\n" + HELP + extra)
+        send_banner(chat_id, "🛡️ Sentinel — Ani World's guardian.\n" + BOT_SHORT_DESCRIPTION +
+                    "\n\n/help — saare commands · /about — bot information" + extra,
+                    reply_markup=help_keyboard())
     elif cmd == "/rules":
-        send(chat_id, RULES)
-    elif cmd == "/help":
-        send(chat_id, HELP)
+        send(chat_id, RULES, reply_markup=help_keyboard())
+    elif cmd in ("/help", "/commands"):
+        send(chat_id, HELP, reply_markup=help_keyboard())
+    elif cmd in ("/about", "/info"):
+        if not _ok(send_photo(chat_id, logo_photo(), about_text(), reply_markup=help_keyboard())):
+            send(chat_id, about_text(), reply_markup=help_keyboard())
     elif cmd == "/id":
         t = reply.get("from") or user
-        send(chat_id, id_text(chat_id, t.get("id"), t.get("username", "")), parse_mode="Markdown")
+        send_profile_photo(chat_id, t.get("id"),
+                           id_text(chat_id, t.get("id"), t.get("username", "")))
+    elif cmd in ("/photo", "/profile", "/dp"):
+        t = reply.get("from") or user
+        send_profile_photo(chat_id, t.get("id"), profile_caption(conn, chat_id, t))
     elif cmd == "/rank":
         row = conn.execute("SELECT xp FROM xp WHERE user_id=?", (target or uid,)).fetchone()
         xp = row[0] if row else 0
@@ -406,7 +577,7 @@ def handle(msg, conn):
             if OWNER_ID:
                 send(OWNER_ID, f"🚨 Ani World report: chat {chat_id}, target {target}, by {uid} — {reason}")
     elif cmd in ("/member","/whois"):
-        send(chat_id, member_text(conn,chat_id,target or uid), parse_mode="Markdown")
+        send_profile_photo(chat_id, target or uid, member_text(conn,chat_id,target or uid))
     elif cmd == "/panel":
         if uid != OWNER_ID:
             send(chat_id, "Owner only.")
@@ -495,6 +666,11 @@ def handle(msg, conn):
             api("unbanChatMember", chat_id=chat_id, user_id=target, only_if_banned=True)
             send(chat_id, "✅ Unbanned.")
         log_admin(f"{cmd} chat {chat_id} target {target} by {uid}",conn,chat_id,uid,target,cmd)
+    elif cmd:
+        close = difflib.get_close_matches(cmd[1:], COMMAND_NAMES, n=1, cutoff=0.6)
+        hint = f" Kya aapka matlab /{close[0]} tha?" if close else ""
+        send(chat_id, f"❓ Unknown command {cmd}.{hint}\nSaare commands ke liye /help bhejo.",
+             reply_markup=help_keyboard())
     elif not cmd:
         # automated guard (groups, non-admin): delete + escalating strikes
         if chat.get("type") in ("group", "supergroup") and uid != OWNER_ID and not is_admin(chat_id, uid):
@@ -515,17 +691,47 @@ def handle(msg, conn):
                     upsert_member(conn,chat_id,user,status="banned-auto")
                 log_admin(f"Guard {reason} chat {chat_id} user {uid} strike {strikes} -> {action}",conn,chat_id,0,uid,"guard")
                 send(chat_id,f"🛡️ {user.get('first_name','')}, {reason} allowed nahi. Strike {strikes} — {action}."
-                     + (f" ({secs//60} min)" if secs else "")+" /rules dekho.")
+                     + (f" ({secs//60} min)" if secs else "")+" /rules dekho.", reply=False)
                 return
         gain = xp_for_message(text)
         if gain:
             add_xp(conn, uid, gain, user.get("first_name", ""))
+
+def handle_callback(cb, conn):
+    """Help-menu buttons: Rules / About / Top / My Photo / All Commands."""
+    msg = cb.get("message") or {}
+    chat_id = (msg.get("chat") or {}).get("id")
+    user = cb.get("from") or {}; uid = user.get("id")
+    data = cb.get("data") or ""
+    api("answerCallbackQuery", callback_query_id=cb.get("id"))
+    if not chat_id or not uid:
+        return
+    _REPLY_CTX.clear(); _REPLY_CTX.update(chat_id=chat_id, message_id=msg.get("message_id"))
+    if data == "menu:rules":
+        send(chat_id, RULES, reply_markup=help_keyboard())
+    elif data == "menu:about":
+        if not _ok(send_photo(chat_id, logo_photo(), about_text(), reply_markup=help_keyboard())):
+            send(chat_id, about_text(), reply_markup=help_keyboard())
+    elif data == "menu:help":
+        send(chat_id, HELP, reply_markup=help_keyboard())
+    elif data == "menu:top":
+        rows = conn.execute("SELECT name,xp FROM xp ORDER BY xp DESC LIMIT 10").fetchall()
+        send(chat_id, "🏆 Ani World Top\n" + ("\n".join(
+            f"{i+1}. {n or 'shinobi'} — {x} XP ({rank_for_xp(x)})" for i, (n, x) in enumerate(rows))
+            or "Abhi koi XP nahi."), reply_markup=help_keyboard())
+    elif data == "menu:photo":
+        send_profile_photo(chat_id, uid, profile_caption(conn, chat_id, user))
 
 def main():
     if not TOKEN:
         raise SystemExit("BOT_TOKEN env missing")
     conn = db()
     api("deleteWebhook", drop_pending_updates=False)
+    try:
+        register_bot_profile()  # name, about/description, command menu
+        print(f"[Sentinel] profile + {len(COMMANDS)} commands registered", flush=True)
+    except Exception as e:
+        print(f"[profile] {e}", flush=True)
     print("[Sentinel] polling started", flush=True)
     offset = 0; last_backup = 0
     while True:
@@ -537,14 +743,18 @@ def main():
                 log_admin(f"Auto backup {os.path.basename(path)}",conn,0,0,0,"backup")
             except Exception as e: print(f"[backup] {e}",flush=True); last_backup=time.time()
         r = api("getUpdates", offset=offset, timeout=10,
-                allowed_updates=["message","edited_message"])
+                allowed_updates=["message","edited_message","callback_query"])
         if not r or not r.get("ok"):
             time.sleep(5); continue
         for upd in r.get("result", []):
             offset = upd["update_id"] + 1
             try:
-                msg=upd.get("message") or upd.get("edited_message")
-                if msg: handle(msg, conn)
+                if upd.get("callback_query"):
+                    handle_callback(upd["callback_query"], conn)
+                elif upd.get("edited_message"):
+                    handle(upd["edited_message"], conn, edited=True)
+                elif upd.get("message"):
+                    handle(upd["message"], conn)
             except Exception as e:
                 print(f"[handle] error: {e}", flush=True)
 

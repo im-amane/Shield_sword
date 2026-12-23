@@ -82,3 +82,96 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CommandsProfilePhoto(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.orig_api, self.orig_send_photo = main.api, main.send_photo
+        main.api = lambda method, **kw: (self.calls.append((method, kw)),
+                                         {"ok": True, "result": {"username": "sentinel_bot",
+                                          "photos": [[{"file_id": "small"}, {"file_id": "big"}]]}})[1]
+    def tearDown(self):
+        main.api, main.send_photo = self.orig_api, self.orig_send_photo
+        main._REPLY_CTX.clear()
+    def msg(self, text, chat_type="private", mid=10):
+        return {"message_id": mid, "chat": {"id": 99, "type": chat_type},
+                "from": {"id": 7, "first_name": "Amane", "username": "amane"}, "text": text}
+    def test_command_menu_and_about_limits(self):
+        self.assertLessEqual(len(main.BOT_SHORT_DESCRIPTION), 120)
+        self.assertLessEqual(len(main.BOT_DESCRIPTION), 512)
+        self.assertLessEqual(len(main.ABOUT), 1024)
+        names = [c for c, _ in main.COMMANDS]
+        self.assertEqual(len(names), len(set(names)))
+        for c, d in main.COMMANDS:
+            self.assertRegex(c, r"^[a-z0-9_]{1,32}$"); self.assertTrue(1 <= len(d) <= 256)
+            self.assertIn("/" + c, main.HELP)
+        for needed in ("start","help","about","info","photo","profile","rules","report","panel"):
+            self.assertIn(needed, names)
+    def test_register_bot_profile(self):
+        results = main.register_bot_profile()
+        methods = [m for m, _ in self.calls]
+        for m in ("getMe","setMyName","setMyDescription","setMyShortDescription","setMyCommands"):
+            self.assertIn(m, methods)
+        self.assertEqual(methods.count("setMyCommands"), 4)  # default+private+group+admins
+        cmds = [kw for m, kw in self.calls if m == "setMyCommands"][0]["commands"]
+        self.assertEqual([c["command"] for c in cmds], main.COMMAND_NAMES)
+        self.assertEqual(main.BOT_USERNAME, "sentinel_bot")
+    def test_help_about_unknown_replies_threaded(self):
+        c = main.db()
+        photos = []
+        main.send_photo = lambda chat_id, photo, caption="", **kw: (
+            photos.append((chat_id, bool(photo), caption, kw)), {"ok": True})[1]
+        main.handle(self.msg("/help"), c)
+        sent = [kw for m, kw in self.calls if m == "sendMessage"]
+        self.assertIn("/photo", sent[-1]["text"])
+        self.assertEqual(sent[-1]["reply_parameters"]["message_id"], 10)
+        self.assertIn("inline_keyboard", sent[-1]["reply_markup"])
+        main.handle(self.msg("/about", mid=11), c)
+        self.assertTrue(photos and photos[-1][1])  # logo photo ke saath
+        self.assertIn("Sentinel", photos[-1][2])
+        main.handle(self.msg("/xyzabc", mid=12), c)
+        sent = [kw for m, kw in self.calls if m == "sendMessage"]
+        self.assertIn("Unknown command /xyzabc", sent[-1]["text"])
+        self.assertIn("/help", sent[-1]["text"])
+        main.handle(self.msg("/hlep", mid=13), c)  # typo -> suggestion
+        sent = [kw for m, kw in self.calls if m == "sendMessage"]
+        self.assertIn("/help", sent[-1]["text"])
+    def test_start_welcome_banner_and_profile_photo(self):
+        c = main.db(); photos = []
+        main.send_photo = lambda chat_id, photo, caption="", **kw: (
+            photos.append((chat_id, photo, caption, kw)), {"ok": True})[1]
+        main.handle(self.msg("/start"), c)
+        self.assertTrue(isinstance(photos[-1][1], bytes) and len(photos[-1][1]) > 10000)  # banner
+        self.assertIn("Sentinel", photos[-1][2])
+        # new member welcome banner + captcha
+        main.handle({"message_id": 20, "chat": {"id": -5, "type": "supergroup"},
+                     "from": {"id": 1, "first_name": "Admin"},
+                     "new_chat_members": [{"id": 8, "first_name": "New", "is_bot": False}]}, c)
+        self.assertIn("Welcome to Ani World, New!", photos[-1][2])
+        self.assertIn("Verify:", photos[-1][2])
+        # /photo -> getUserProfilePhotos largest file_id
+        main.handle(self.msg("/photo", mid=21), c)
+        self.assertEqual(photos[-1][1], "big")
+        self.assertIn("User ID: `7`", photos[-1][2])
+        # /id bhi profile photo ke saath
+        main.handle(self.msg("/id", mid=22), c)
+        self.assertEqual(photos[-1][1], "big"); self.assertIn("Chat ID: `99`", photos[-1][2])
+    def test_photo_fallback_and_other_bot_ignored(self):
+        c = main.db()
+        main.send_photo = lambda *a, **kw: None  # photo fail
+        main.handle(self.msg("/start"), c)
+        sent = [kw for m, kw in self.calls if m == "sendMessage"]
+        self.assertIn("Sentinel", sent[-1]["text"])  # text fallback
+        self.calls.clear()
+        main.BOT_USERNAME = "sentinel_bot"
+        main.handle(self.msg("/help@other_bot", chat_type="supergroup"), c)
+        self.assertEqual(self.calls, [])
+    def test_callback_menu(self):
+        c = main.db()
+        main.handle_callback({"id": "cb1", "data": "menu:rules",
+                              "from": {"id": 7, "first_name": "A"},
+                              "message": {"message_id": 30, "chat": {"id": 99, "type": "private"}}}, c)
+        methods = [m for m, _ in self.calls]
+        self.assertIn("answerCallbackQuery", methods)
+        sent = [kw for m, kw in self.calls if m == "sendMessage"]
+        self.assertIn("Ani World Rules", sent[-1]["text"])

@@ -5,6 +5,18 @@ Ani World's Telegram group protection + community bot. Description for GitHub Ab
 > Rebuilt 2026-12-23: the old `app/` package had been deleted from the repo, leaving `main.py` importing a missing module. This rebuild is one stdlib-only `main.py` — nothing to install, runs on any free host.
 
 ## Features
+- **Bot profile info auto-set on startup**: name, about/description, short description and the full
+  Telegram command menu (`setMyName`/`setMyDescription`/`setMyShortDescription`/`setMyCommands`
+  for default, private, group and admin scopes) — 31 commands
+- **Help menu**: `/help`/`/commands` full list grouped (everyone/admin/owner) with inline buttons
+  (Rules/About/Top/My Photo/All Commands); `/about`/`/info` bot information with logo photo;
+  unknown commands get a reply with a closest-match suggestion (other bots' commands ignored)
+- **Photos**: welcome banner photo for new members and `/start` (embedded Ani World banner,
+  override with `WELCOME_BANNER`), logo photo on `/about` (override `BOT_PROFILE_PHOTO`),
+  member profile photo on `/photo`/`/profile`/`/dp`, `/id` and `/member` (reply to see theirs);
+  photo fail/no profile photo = text fallback. All bot replies are threaded reply messages.
+  Note: a bot's own profile picture can only be set via BotFather (`/setuserpic`) — use
+  `assets/logo.jpg`; the Bot API cannot change it.
 - Welcome + arithmetic CAPTCHA for new members
 - `/rules` Ani World rules, `/report` (reply) → owner + admin log chat
 - XP per message, ranks Genin → Chunin → Jonin → Hokage, `/rank`, `/top`
@@ -26,7 +38,7 @@ export BOT_TOKEN=...   # from @BotFather, host env only - never commit
 export OWNER_ID=...    # your Telegram user id
 python main.py
 ```
-Optional env: `DATABASE_PATH=/data/aniworld.sqlite3`, `MAIN_GROUP_URL`, `ADMIN_LOG_CHAT_ID`, `BAD_WORDS=word1,word2`, `RAID_WARN_JOINS=20`, `RAID_JOINS=50`, `RAID_WINDOW_SECONDS=60`, `CAPTCHA_SECONDS=180`, `NEW_MEMBER_LINK_HOURS=24`, `BACKUP_DIR=backups`, `BACKUP_KEEP=7`, `BACKUP_INTERVAL_HOURS=24`.
+Optional env: `DATABASE_PATH=/data/aniworld.sqlite3`, `MAIN_GROUP_URL`, `ADMIN_LOG_CHAT_ID`, `BAD_WORDS=word1,word2`, `RAID_WARN_JOINS=20`, `RAID_JOINS=50`, `RAID_WINDOW_SECONDS=60`, `CAPTCHA_SECONDS=180`, `NEW_MEMBER_LINK_HOURS=24`, `BACKUP_DIR=backups`, `BACKUP_KEEP=7`, `BACKUP_INTERVAL_HOURS=24`, `WELCOME_BANNER`/`BOT_PROFILE_PHOTO` (file_id, https URL or local path; empty = embedded Ani World banner/logo).
 
 Bot needs admin rights in the group: Delete Messages, Restrict Members, Ban Users.
 For `/report` + commands in groups, turn BotFather Group Privacy **off** if you want XP/filters on all messages.
