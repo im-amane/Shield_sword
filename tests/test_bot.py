@@ -4,11 +4,17 @@ os.environ["DATABASE_PATH"] = ":memory:"
 import main
 
 class T(unittest.TestCase):
-    def test_rank(self):
-        self.assertEqual(main.rank_for_xp(0), "Genin")
-        self.assertEqual(main.rank_for_xp(500), "Chunin")
-        self.assertEqual(main.rank_for_xp(2000), "Jonin")
-        self.assertEqual(main.rank_for_xp(9999), "Hokage")
+    def test_scope_only_management_copyright_security_automation(self):
+        for gone in ("anime","rank","top","giveaway","draw","join","poll",
+                     "remind","reminders","afk","photo","profile","dp"):
+            self.assertNotIn(gone, main.COMMAND_NAMES)
+        for attr in ("anime_search","rank_for_xp","xp_for_message","add_xp",
+                     "parse_poll","set_afk","create_giveaway","add_reminder"):
+            self.assertFalse(hasattr(main, attr), attr)
+        for kept in ("post","setchannel","channel","channelstats","schedule",
+                     "scheduled","unschedule","fsub","protect","copyright",
+                     "mediaguard","dmca","member","whois","id"):
+            self.assertIn(kept, main.COMMAND_NAMES)
     def test_id_pr32(self):
         t = main.id_text(-100123, 456, "amane")
         self.assertIn("Chat ID: `-100123`", t); self.assertIn("User ID: `456`", t)
@@ -20,17 +26,15 @@ class T(unittest.TestCase):
         f = main.FloodGuard(limit=3, window=10)
         self.assertFalse(any(f.check(1, now=100 + i) for i in range(3)))
         self.assertTrue(f.check(1, now=104))
-    def test_xp_warn_db(self):
+    def test_warn_db(self):
         c = main.db()
-        self.assertEqual(main.add_xp(c, 7, 10, "A"), 10)
-        self.assertEqual(main.add_xp(c, 7, 5, "A"), 15)
         self.assertEqual(main.add_warn(c, -1, 7), 1)
         self.assertEqual(main.add_warn(c, -1, 7, -1), 0)
     def test_captcha(self):
         a, b, ans = main.captcha(); self.assertEqual(a + b, ans)
     def test_rules_welcome(self):
         self.assertIn("Ani World Rules", main.RULES)
-        self.assertIn("Genin", main.WELCOME)
+        self.assertIn("copyright-free", main.WELCOME)
 
     def test_raid_guard(self):
         r=main.RaidGuard(warn=3,raid=5,window=60,mode_seconds=600)
@@ -71,14 +75,14 @@ class T(unittest.TestCase):
         main.set_setting(c,-9,"antilink","off")
         self.assertEqual(main.get_setting(c,-9,"antilink"),"off")
     def test_backup_rotation(self):
-        c=main.db(); main.add_xp(c,5,10,"A")
+        c=main.db(); main.upsert_member(c,-5,{"id":5,"first_name":"A"})
         with tempfile.TemporaryDirectory() as d:
             for i in range(4):
                 path=main.backup_db(c,backup_dir=d,keep=2,now=1700000000+i*10)
             files=sorted(os.listdir(d))
             self.assertEqual(len(files),2)
             import sqlite3
-            self.assertEqual(sqlite3.connect(path).execute("SELECT xp FROM xp WHERE user_id=5").fetchone()[0],10)
+            self.assertEqual(sqlite3.connect(path).execute("SELECT first_name FROM members WHERE user_id=5").fetchone()[0],"A")
 
 if __name__ == "__main__":
     unittest.main()
@@ -105,7 +109,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         for c, d in main.COMMANDS:
             self.assertRegex(c, r"^[a-z0-9_]{1,32}$"); self.assertTrue(1 <= len(d) <= 256)
             self.assertIn("/" + c, main.commands_text())
-        for needed in ("start","help","about","info","photo","profile","rules","report","panel"):
+        for needed in ("start","help","about","info","member","dmca","channel","copyright","rules","report","panel"):
             self.assertIn(needed, names)
     def test_register_bot_profile(self):
         results = main.register_bot_profile()
@@ -136,7 +140,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         main.handle(self.msg("/hlep", mid=13), c)  # typo -> suggestion
         sent = [kw for m, kw in self.calls if m == "sendMessage"]
         self.assertIn("/help", sent[-1]["text"])
-    def test_start_welcome_banner_and_profile_photo(self):
+    def test_start_welcome_banner_and_member_photo(self):
         c = main.db(); photos = []
         main.send_photo = lambda chat_id, photo, caption="", **kw: (
             photos.append((chat_id, photo, caption, kw)), {"ok": True})[1]
@@ -149,14 +153,14 @@ class CommandsProfilePhoto(unittest.TestCase):
                      "new_chat_members": [{"id": 8, "first_name": "New", "is_bot": False}]}, c)
         self.assertIn("Welcome to Ani World, New!", photos[-1][2])
         self.assertIn("Verify:", photos[-1][2])
-        # /photo -> getUserProfilePhotos largest file_id
-        main.handle(self.msg("/photo", mid=21), c)
+        # /member -> getUserProfilePhotos largest file_id + member details
+        main.handle(self.msg("/member", mid=21), c)
         self.assertEqual(photos[-1][1], "big")
         self.assertIn("User ID: `7`", photos[-1][2])
         # /id bhi profile photo ke saath
         main.handle(self.msg("/id", mid=22), c)
         self.assertEqual(photos[-1][1], "big"); self.assertIn("Chat ID: `99`", photos[-1][2])
-    def test_photo_fallback_and_other_bot_ignored(self):
+    def test_banner_fallback_and_other_bot_ignored(self):
         c = main.db()
         main.send_photo = lambda *a, **kw: None  # photo fail
         main.handle(self.msg("/start"), c)
@@ -191,15 +195,19 @@ class Multifunctional(unittest.TestCase):
         m.update(extra); return m
     def sent(self):
         return [kw for m,kw in self.calls if m=="sendMessage"]
-    def test_duration_poll_placeholders(self):
+    def test_duration_schedule_placeholders(self):
         self.assertEqual(main.parse_duration("10m"),600)
         self.assertEqual(main.parse_duration("2h"),7200)
         self.assertEqual(main.parse_duration("3d"),259200)
         self.assertEqual(main.parse_duration("60"),3600)
         self.assertEqual(main.parse_duration("abc"),0)
         self.assertEqual(main.format_duration(7200),"2 hours")
-        self.assertEqual(main.parse_poll("Best? | Naruto | Luffy"),("Best?",["Naruto","Luffy"]))
-        self.assertEqual(main.parse_poll("only one"),(None,[]))
+        self.assertGreater(main.parse_schedule_when("2h",now=1000),1000)
+        self.assertEqual(main.parse_schedule_when("18:30",now=1000) % 86400, 13*3600)  # 18:30 IST = 13:00 UTC
+        self.assertEqual(main.parse_schedule_when("25:99",now=1000),0)
+        self.assertEqual(main.parse_channel_ref("https://t.me/aniworld"),"@aniworld")
+        self.assertEqual(main.parse_channel_ref("-100123"),-100123)
+        self.assertEqual(main.parse_channel_ref("galat naam!"),"")
         self.assertIn("Amane",main.fill_placeholders("Hi {name} {chat}",{"first_name":"Amane"},{"title":"Ani World"}))
     def test_notes_filters(self):
         c=main.db()
@@ -245,30 +253,17 @@ class Multifunctional(unittest.TestCase):
         main.handle(self.msg("/goodbye on",mid=15),c)
         main.handle(self.msg("",mid=16,left_chat_member={"id":9,"first_name":"Gone"}),c)
         self.assertIn("Gone left",self.sent()[-1]["text"])
-    def test_poll_giveaway_reminder(self):
+    def test_removed_commands_unknown(self):
         c=main.db()
-        main.handle(self.msg("/poll Best arc? | Pain | Marineford"),c)
-        poll=[kw for m,kw in self.calls if m=="sendPoll"][-1]
-        self.assertEqual(poll["question"],"Best arc?")
-        self.assertEqual(len(poll["options"]),2)
-        main.handle(self.msg("/giveaway 60 Premium pass",mid=11),c)
-        self.assertIn("Giveaway",self.sent()[-1]["text"])
-        main.handle(self.msg("/join 1",uid=8,mid=12),c)
-        self.assertIn("join ho gaya",self.sent()[-1]["text"])
-        main.handle_callback({"id":"cb","data":"giveaway:join:1","from":{"id":9,"first_name":"Z"},
-            "message":{"message_id":13,"chat":{"id":-5,"type":"supergroup"}}},c)
-        main.handle(self.msg("/draw 1",mid=14),c)
-        self.assertIn("winner",self.sent()[-1]["text"])
-        main.handle(self.msg("/remind 10m chai peeni hai",uid=8,mid=15),c)
-        self.assertIn("Reminder set",self.sent()[-1]["text"])
-        rid=main.add_reminder(c,-5,8,"due wala",0)
-        main.sweep_reminders(c,now=9999999999)
-        self.assertIn("due wala",self.sent()[-1]["text"])
+        for i,cmd in enumerate(("/poll Best? | A | B","/giveaway 60 prize","/remind 10m chai",
+                                "/anime naruto","/rank","/top","/afk chai","/photo")):
+            main.handle(self.msg(cmd,uid=8,mid=20+i),c)
+            self.assertIn("Unknown command",self.sent()[-1]["text"],cmd)
     def test_neat_clean_help_settings(self):
         self.assertIn("Sentinel",main.HELP)
         self.assertIn("/save",main.commands_text())
         for needed in ("save","filter","lock","tban","tmute","setrules","setwelcome",
-                       "setgoodbye","poll","giveaway","remind"):
+                       "setgoodbye","post","schedule","copyright","fsub","dmca"):
             self.assertIn(needed,main.COMMAND_NAMES)
         c=main.db()
         main.handle(self.msg("/settings"),c)
@@ -384,23 +379,21 @@ class CompletionFixes(unittest.TestCase):
         main.handle(self.msg("5", mid=11), self.c)  # sahi jawab
         self.assertNotIn((-5, 8), main.pending_captcha)
         self.assertTrue(any("Verified" in t for t in self.sent()))
-    def test_top_empty_and_filled(self):
-        main.handle(self.msg("/top"), self.c)
-        self.assertTrue(any("koi XP nahi" in t for t in self.sent()))
-        main.add_xp(self.c, 8, 50, "New")
-        main.handle(self.msg("/top", mid=11), self.c)
-        self.assertTrue(any("50 XP" in t for t in self.sent()))
+    def test_stats_no_xp_lines(self):
+        main.handle(self.msg("/stats"), self.c)
+        text=" ".join(self.sent())
+        self.assertIn("Group Stats", text); self.assertNotIn("XP", text)
     def test_purge_capped_at_100(self):
         m = self.msg("/purge", uid=1, mid=1000)
         m["reply_to_message"] = {"message_id": 1, "from": {"id": 8}}
         main.handle(m, self.c)
         deletes = [kw for meth, kw in self.calls if meth == "deleteMessage"]
         self.assertEqual(len(deletes), 100)
-    def test_giveaway_draw_once(self):
-        gid = main.create_giveaway(self.c, -5, "prize", 9999999999, 1)
-        main.join_giveaway(self.c, gid, {"id": 8, "first_name": "New"})
-        self.assertIsNotNone(main.draw_giveaway(self.c, gid))
-        self.assertIsNone(main.draw_giveaway(self.c, gid))  # dobara draw nahi
+    def test_scheduled_helpers(self):
+        pid=main.add_scheduled(self.c,-5,"@aniworld","hello channel",9999999999,1)
+        self.assertEqual([r[0] for r in main.scheduled_list(self.c,-5)],[pid])
+        self.assertTrue(main.unschedule(self.c,-5,pid))
+        self.assertEqual(main.scheduled_list(self.c,-5),[])
     def test_docs_match_code(self):
         root = os.path.join(os.path.dirname(__file__), "..")
         readme = open(os.path.join(root, "README.md"), encoding="utf-8").read()
@@ -416,7 +409,7 @@ class CompletionFixes(unittest.TestCase):
             self.assertIn(var + "=", env_example, f".env.example mein {var} missing")
 
 class NewFeatures(unittest.TestCase):
-    """Approvals/federation/AFK/pin/promote/blocklist/disable/connect/appeal/stats."""
+    """Approvals/federation/pin/promote/blocklist/disable/connect/appeal/stats."""
     def setUp(self):
         self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
         main.OWNER_ID=7
@@ -431,7 +424,7 @@ class NewFeatures(unittest.TestCase):
         self.c=main.db()
     def tearDown(self):
         main.api=self.orig_api; main.OWNER_ID=self.orig_owner
-        main._REPLY_CTX.clear(); main._afk_cooldown.clear(); main._SEND_REDIRECT.clear()
+        main._REPLY_CTX.clear(); main._fsub_cooldown.clear(); main._SEND_REDIRECT.clear()
     def msg(self,text,uid=7,mid=10,chat_id=-5,chat_type="supergroup",**extra):
         m={"message_id":mid,"chat":{"id":chat_id,"type":chat_type},
            "from":{"id":uid,"first_name":"Amane" if uid==7 else "New",
@@ -478,15 +471,21 @@ class NewFeatures(unittest.TestCase):
         self.assertIn("Ani Fed",self.sent()[-1]["text"])
         main.handle(self.msg("/leavefed",mid=16),self.c)
         self.assertIsNone(main.chat_federation(self.c,-5))
-    def test_afk_auto_reply_and_clear(self):
-        main.handle(self.msg("/afk chai peene gaya",uid=8),self.c)
-        self.assertIsNotNone(main.get_afk(self.c,8))
-        main.handle(self.msg("@newbie kahan ho",uid=9,mid=11),self.c)
-        self.assertTrue(any("AFK hai" in kw["text"] and "chai" in kw["text"]
-                            for kw in self.sent()))
-        main.handle(self.msg("wapas aa gaya",uid=8,mid=12),self.c)
-        self.assertIsNone(main.get_afk(self.c,8))
-        self.assertTrue(any("Welcome back" in kw["text"] for kw in self.sent()))
+    def test_copyright_guard_and_allow_exempt(self):
+        self.assertTrue(main.copyright_reason("magnet:?xt=urn:btih:abc"))
+        self.assertTrue(main.copyright_reason("dekho https://nyaa.si/view/1"))
+        self.assertEqual(main.copyright_reason("official site par dekho"),"")
+        self.assertEqual(main.copyright_reason("https://nyaa.si/x",["nyaa.si"]),"")
+        main.handle(self.msg("free download magnet:?xt=urn:btih:abc",uid=8),self.c)
+        self.assertIn("deleteMessage",self.methods())  # copyright guard delete
+        self.assertEqual(self.c.execute(
+            "SELECT count FROM strikes WHERE chat_id=-5 AND user_id=8").fetchone()[0],1)
+        main.handle(self.msg("/allow nyaa.si",mid=11),self.c)
+        self.calls.clear()
+        main.handle(self.msg("dekho https://nyaa.si/view/1",uid=8,mid=12),self.c)
+        self.assertNotIn("deleteMessage",self.methods())  # /allow exempt
+        main.handle(self.msg("/copyright off",mid=13),self.c)
+        self.assertEqual(main.get_setting(self.c,-5,"copyright"),"off")
     def test_pin_promote_title_invite(self):
         reply={"message_id":3,"from":{"id":8,"first_name":"New"}}
         main.handle(self.msg("/pin",reply_to_message=reply),self.c)
@@ -520,15 +519,15 @@ class NewFeatures(unittest.TestCase):
         self.assertIn("bakwas",self.sent()[-1]["text"])
         main.handle(self.msg("/unblockword bakwas",mid=14),self.c)
         self.assertEqual(main.blockwords(self.c,-5),[])
-        main.handle(self.msg("/disable rank",mid=15),self.c)
-        self.assertEqual(main.disabled_cmds(self.c,-5),["rank"])
-        main.handle(self.msg("/rank",uid=8,mid=16),self.c)
+        main.handle(self.msg("/disable notes",mid=15),self.c)
+        self.assertEqual(main.disabled_cmds(self.c,-5),["notes"])
+        main.handle(self.msg("/notes",uid=8,mid=16),self.c)
         self.assertIn("disabled",self.sent()[-1]["text"])
         main.handle(self.msg("/disable help",mid=17),self.c)  # core lockout-proof
         self.assertNotIn("help",main.disabled_cmds(self.c,-5))
-        main.handle(self.msg("/enable rank",mid=18),self.c)
-        main.handle(self.msg("/rank",uid=8,mid=19),self.c)
-        self.assertIn("XP:",self.sent()[-1]["text"])
+        main.handle(self.msg("/enable notes",mid=18),self.c)
+        main.handle(self.msg("/notes",uid=8,mid=19),self.c)
+        self.assertIn("Notes",self.sent()[-1]["text"])
     def test_connect_pm_manage_group(self):
         main.handle(self.msg("/connect",chat_id=99,chat_type="private"),self.c)
         self.assertIn("/connect",self.sent()[-1]["text"])
@@ -571,7 +570,7 @@ class NewFeatures(unittest.TestCase):
         self.assertIsNone(main.member_row(self.c,-5,8))
     def test_new_commands_registered(self):
         for needed in ("approve","unapprove","approved","newfed","joinfed","fban","unfban",
-                       "afk","pin","unpin","promote","demote","title","zombies","blockword",
+                       "pin","unpin","promote","demote","title","zombies","blockword",
                        "blocklist","blockaction","disable","enable","connect","appeal",
                        "invite","stats"):
             self.assertIn(needed,main.COMMAND_NAMES)
@@ -606,14 +605,14 @@ class InlineCleanPanels(unittest.TestCase):
     def btn_texts(self,kb):
         return [b["text"] for r in kb["inline_keyboard"] for b in r]
     def test_every_reply_card_and_buttons(self):
-        main.handle(self.msg("/afk chai",uid=8),self.c)
+        main.handle(self.msg("/dmca",uid=8),self.c)
         kb=self.sent()[-1]["reply_markup"]
         self.assertEqual([b["callback_data"] for b in kb["inline_keyboard"][0]],
                          ["m:rules","m:home"])  # default back/home har reply par
         main.handle(self.msg("/stats",uid=8,mid=11),self.c)
         self.assertIn("─",self.sent()[-1]["text"])  # short card
         self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
-        main.handle(self.msg("/anime",uid=8,mid=12),self.c)
+        main.handle(self.msg("/rules",uid=8,mid=12),self.c)
         self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
         self.assertEqual(main.as_card("Title\nline"),"Title\n"+"─"*18+"\nline")
         self.assertEqual(main.as_card("ek line"),"ek line")
@@ -668,12 +667,12 @@ class InlineCleanPanels(unittest.TestCase):
         main.handle(self.msg("/member",reply_to_message=
             {"message_id":1,"from":{"id":8,"first_name":"New"}}),self.c)
         labels=" ".join(self.btn_texts(photos[-1][1]["reply_markup"]))
-        for word in ("Profile","Rank","Warn","Mute","Ban","Kick","Approve","Rules","Home"):
+        for word in ("Member","Warn","Mute","Ban","Kick","Approve","Rules","Home"):
             self.assertIn(word,labels)
         self.cb("m:member:8")
         self.assertIn("User ID: `8`",self.edits()[-1]["text"])
-        self.cb("m:rankm:8")
-        self.assertIn("Rank:",self.edits()[-1]["text"])
+        self.cb("m:member:8")
+        self.assertIn("Messages:",self.edits()[-1]["text"])
         self.calls.clear()
         self.cb("m:act:ban:8")  # pehle confirm, ban abhi nahi
         self.assertIn("Confirm",self.edits()[-1]["text"])
@@ -695,9 +694,145 @@ class InlineCleanPanels(unittest.TestCase):
         main.handle(self.msg("/menu",uid=8,mid=12),self.c)
         self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
         self.assertLessEqual(len(main.COMMANDS),100)  # Telegram menu limit
-        self.assertEqual(len(main.COMMANDS),95)  # aliases menu mein nahi badhe
+        self.assertEqual(len(main.COMMANDS),95)  # scope cleanup ke baad bhi 95
     def test_pm_connect_panel_buttons(self):
         main.set_connection(self.c,7,-5)
         self.cb("m:tog:antilink",chat_id=99,chat_type="private")
         self.assertEqual(main.get_setting(self.c,-5,"antilink"),"off")  # group par laga
         self.assertIn("Settings",self.edits()[-1]["text"])  # PM message hi edit
+
+
+class ChannelCopyright(unittest.TestCase):
+    """Channel management + copyright-free protection + fsub + schedule."""
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        self.orig_channel=main.CHANNEL_ID
+        main.OWNER_ID=7; main.CHANNEL_ID=""
+        def fake(method,**kw):
+            self.calls.append((method,kw))
+            if method=="getChat":
+                return {"ok":True,"result":{"title":"Ani World","username":"aniworld","type":"channel"}}
+            if method=="getChatMemberCount":
+                return {"ok":True,"result":1234}
+            if method=="getChatMember":
+                if kw.get("chat_id")=="@aniworld":
+                    if kw.get("user_id")==10:
+                        return {"ok":False,"description":"bot is not admin"}
+                    status="member" if kw.get("user_id") in (7,9) else "left"
+                    return {"ok":True,"result":{"status":status}}
+                return {"ok":True,"result":{"status":"administrator" if kw.get("user_id")==7 else "member"}}
+            return {"ok":True,"result":{"username":"sentinel_bot","status":"member"}}
+        main.api=fake; self.c=main.db()
+    def tearDown(self):
+        main.api=self.orig_api; main.OWNER_ID=self.orig_owner
+        main.CHANNEL_ID=self.orig_channel
+        main._REPLY_CTX.clear(); main._fsub_cooldown.clear()
+    def msg(self,text,uid=7,mid=10,**extra):
+        m={"message_id":mid,"chat":{"id":-5,"type":"supergroup","title":"Ani World"},
+           "from":{"id":uid,"first_name":"Amane" if uid==7 else "New"},"text":text}
+        m.update(extra); return m
+    def sent(self): return [kw for m,kw in self.calls if m=="sendMessage"]
+    def methods(self): return [m for m,_ in self.calls]
+    def cb(self,data,uid=7,chat_id=-5,chat_type="supergroup"):
+        main.handle_callback({"id":"cb","data":data,
+            "from":{"id":uid,"first_name":"Amane"},
+            "message":{"message_id":50,"chat":{"id":chat_id,"type":chat_type}}},self.c)
+    def edits(self): return [kw for m,kw in self.calls if m=="editMessageText"]
+    def test_setchannel_post_protect_channelstats(self):
+        main.handle(self.msg("/post pehle channel jodo"),self.c)
+        self.assertIn("/setchannel",self.sent()[-1]["text"])
+        main.handle(self.msg("/setchannel https://t.me/aniworld",mid=11),self.c)
+        self.assertEqual(main.channel_ref(self.c,-5),"@aniworld")
+        self.assertIn("Channel Management",self.sent()[-1]["text"])
+        main.handle(self.msg("/post Naya episode official site par hai",mid=12),self.c)
+        post=[kw for kw in self.sent() if kw["chat_id"]=="@aniworld"][-1]
+        self.assertIn("official site",post["text"]); self.assertFalse(post["protect_content"])
+        main.handle(self.msg("/protect on",mid=13),self.c)
+        self.assertEqual(main.get_setting(self.c,-5,"protect","off"),"on")
+        reply={"message_id":3,"from":{"id":8,"first_name":"New"}}
+        main.handle(self.msg("/post",mid=14,reply_to_message=reply),self.c)
+        copy=[kw for m,kw in self.calls if m=="copyMessage"][-1]
+        self.assertEqual((copy["chat_id"],copy["message_id"],copy["protect_content"]),
+                         ("@aniworld",3,True))  # media copy + protected
+        main.handle(self.msg("/channelstats",mid=15),self.c)
+        self.assertIn("Ani World",self.sent()[-1]["text"])
+        self.assertIn("1234",self.sent()[-1]["text"])
+        main.handle(self.msg("/channel post dusra post",mid=16),self.c)
+        self.assertIn("dusra post",[kw for kw in self.sent() if kw["chat_id"]=="@aniworld"][-1]["text"])
+        main.handle(self.msg("/post admin nahi",uid=8,mid=17),self.c)
+        self.assertIn("Admin only",self.sent()[-1]["text"])
+    def test_schedule_list_unschedule_sweep(self):
+        main.set_setting(self.c,-5,"channel","@aniworld")
+        main.handle(self.msg("/schedule 2h Kal ka update official hai"),self.c)
+        self.assertIn("Scheduled post #1",self.sent()[-1]["text"])
+        main.handle(self.msg("/scheduled",mid=11),self.c)
+        self.assertIn("Kal ka update",self.sent()[-1]["text"])
+        main.handle(self.msg("/schedule 18:30 Sham wala post",mid=12),self.c)
+        self.assertEqual(len(main.scheduled_list(self.c,-5)),2)
+        main.handle(self.msg("/unschedule 2",mid=13),self.c)
+        self.assertEqual(len(main.scheduled_list(self.c,-5)),1)
+        pid=main.add_scheduled(self.c,-5,"@aniworld","due wala post",0,7)
+        main.sweep_scheduled(self.c,now=9999999999)
+        self.assertTrue(any(kw["chat_id"]=="@aniworld" and "due wala" in kw["text"]
+                            for kw in self.sent()))  # auto-post
+        self.assertEqual(main.scheduled_list(self.c,-5),[])
+    def test_fsub_blocks_non_member_only(self):
+        main.set_setting(self.c,-5,"channel","@aniworld")
+        main.handle(self.msg("/fsub on"),self.c)
+        self.assertEqual(main.get_setting(self.c,-5,"fsub","off"),"on")
+        self.calls.clear()
+        main.handle(self.msg("hello sab ko",uid=8,mid=11),self.c)  # channel join nahi
+        self.assertIn("deleteMessage",self.methods())
+        warn=[kw for kw in self.sent() if "channel join karo" in kw["text"]][-1]
+        btns=[b for r in warn["reply_markup"]["inline_keyboard"] for b in r]
+        self.assertTrue(any(b.get("url")=="https://t.me/aniworld" for b in btns))
+        self.calls.clear()
+        main.handle(self.msg("joined hoon main",uid=9,mid=12),self.c)  # joined member
+        self.assertNotIn("deleteMessage",self.methods())
+        main.handle(self.msg("api fail par bhi chalega",uid=10,mid=13),self.c)
+        self.assertNotIn("deleteMessage",self.methods())  # fail-open
+        main.handle(self.msg("/rules",uid=8,mid=14),self.c)  # command band nahi
+        self.assertIn("Ani World Rules",self.sent()[-1]["text"])
+    def test_mediaguard_dmca_and_copyright_page(self):
+        main.handle(self.msg("/mediaguard on"),self.c)
+        photo=[{"file_id":"x","file_unique_id":"uniq1"}]
+        main.handle(self.msg("",uid=8,mid=11,photo=photo),self.c)
+        self.assertNotIn("deleteMessage",self.methods())  # pehli baar ok
+        main.handle(self.msg("",uid=9,mid=12,photo=photo),self.c)
+        self.assertIn("deleteMessage",self.methods())  # repost delete
+        reply={"message_id":11,"from":{"id":8,"first_name":"New"}}
+        main.handle(self.msg("/dmca ye copyrighted hai",uid=9,mid=13,reply_to_message=reply),self.c)
+        self.assertIn("Copyright report #1",self.sent()[-1]["text"])
+        owner=[kw for kw in self.sent() if kw["chat_id"]==7][-1]
+        datas=[b.get("callback_data") for r in owner["reply_markup"]["inline_keyboard"] for b in r]
+        self.assertIn("m:dmdel:-5:11",datas)
+        self.calls.clear()
+        self.cb("m:dmdel:-5:11",chat_id=99,chat_type="private")
+        self.assertIn(("deleteMessage",{"chat_id":-5,"message_id":11}),
+                      [(m,kw) for m,kw in self.calls])
+        self.cb("m:copyright")
+        self.assertIn("Copyright Protection",self.edits()[-1]["text"])
+        self.assertIn("Forward lock",self.edits()[-1]["text"])
+        self.cb("m:togcr:copyright")
+        self.assertEqual(main.get_setting(self.c,-5,"copyright"),"off")
+        self.assertIn("Copyright Protection",self.edits()[-1]["text"])  # wahi page
+        self.cb("m:channel",uid=99)
+        self.assertIn("sirf admin",self.edits()[-1]["text"])
+    def test_main_menu_and_settings_scope(self):
+        labels=[b["text"] for r in main.main_keyboard()["inline_keyboard"] for b in r]
+        joined=" ".join(labels)
+        for word in ("Rules","Member","Notes","Filters","Channel","Security","Admin","About"):
+            self.assertIn(word,joined)
+        for gone in ("Top","Anime","Reminder"):
+            self.assertNotIn(gone,joined)
+        self.cb("m:settings")
+        labels=" ".join(b["text"] for r in self.edits()[-1]["reply_markup"]["inline_keyboard"] for b in r)
+        for word in ("Copyright","Media guard","Force-subscribe","Post protection","Channel"):
+            self.assertIn(word,labels)
+        self.cb("m:tog:fsub")
+        self.assertEqual(main.get_setting(self.c,-5,"fsub","off"),"on")
+        self.cb("m:channel")
+        self.assertIn("Channel Management",self.edits()[-1]["text"])
+        self.cb("m:togch:protect")
+        self.assertEqual(main.get_setting(self.c,-5,"protect","off"),"on")
+        self.assertIn("Channel Management",self.edits()[-1]["text"])
