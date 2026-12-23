@@ -168,6 +168,12 @@ def db():
     conn.execute("CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER,chat_id INTEGER,actor INTEGER,target INTEGER,action TEXT,detail TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS strikes(chat_id INTEGER,user_id INTEGER,count INTEGER DEFAULT 0,last_ts INTEGER,PRIMARY KEY(chat_id,user_id))")
     conn.execute("CREATE TABLE IF NOT EXISTS chat_settings(chat_id INTEGER,key TEXT,value TEXT,PRIMARY KEY(chat_id,key))")
+    conn.execute("CREATE TABLE IF NOT EXISTS notes(chat_id INTEGER,name TEXT,text TEXT,PRIMARY KEY(chat_id,name))")
+    conn.execute("CREATE TABLE IF NOT EXISTS filters(chat_id INTEGER,keyword TEXT,reply TEXT,PRIMARY KEY(chat_id,keyword))")
+    conn.execute("CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER,user_id INTEGER,text TEXT,due INTEGER,done INTEGER DEFAULT 0)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS giveaways(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER,prize TEXT,
+      ends_at INTEGER,created_by INTEGER,winner INTEGER,status TEXT DEFAULT 'open')""")
+    conn.execute("CREATE TABLE IF NOT EXISTS giveaway_entries(giveaway_id INTEGER,user_id INTEGER,name TEXT,PRIMARY KEY(giveaway_id,user_id))")
     return conn
 
 def upsert_member(conn, chat_id, user, now=None, joined=False, count_msg=False, status=None, verified=None):
@@ -220,6 +226,102 @@ def get_setting(conn, chat_id, key, default="on"):
 def set_setting(conn, chat_id, key, value):
     conn.execute("INSERT INTO chat_settings(chat_id,key,value) VALUES(?,?,?) ON CONFLICT(chat_id,key) DO UPDATE SET value=excluded.value",
                  (chat_id,key,value)); conn.commit()
+
+# ---------- multifunctional helpers (notes/filters/locks/poll/giveaway/reminders) ----------
+# Inspired by classic group-manager feature sets (e.g. Rose); original implementation.
+LOCK_TYPES = {"url":"links","link":"links","sticker":"stickers","gif":"GIFs","animation":"GIFs",
+  "photo":"photos","video":"videos","voice":"voice notes","audio":"audio","document":"documents",
+  "file":"documents","forward":"forwards","mention":"@mentions","poll":"polls","contact":"contacts",
+  "location":"locations","inline":"inline-bot results"}
+def parse_duration(text):
+    """'10m' '2h' '3d' '1w' or plain minutes -> seconds, else 0."""
+    m=re.fullmatch(r"(\d+)\s*([mhdw])?", (text or "").strip().lower())
+    if not m: return 0
+    return int(m.group(1)) * {"m":60,"h":3600,"d":86400,"w":604800,None:60}[m.group(2)]
+def format_duration(secs):
+    for unit,size in (("week",604800),("day",86400),("hour",3600),("minute",60)):
+        if secs>=size and secs%size==0:
+            n=secs//size; return f"{n} {unit}"+("s" if n>1 else "")
+    return f"{secs} seconds"
+def fill_placeholders(template, user, chat):
+    name=(user or {}).get("first_name","shinobi")
+    return (template.replace("{name}",name)
+      .replace("{username}","@"+user["username"] if (user or {}).get("username") else name)
+      .replace("{id}",str((user or {}).get("id","")))
+      .replace("{chat}",(chat or {}).get("title","Ani World")))
+def card(title, lines):
+    """Neat clean look: one consistent card style for every reply."""
+    return title + "\n" + "─"*18 + ("\n" + "\n".join(lines) if lines else "")
+def save_note(conn, chat_id, name, text):
+    conn.execute("INSERT INTO notes(chat_id,name,text) VALUES(?,?,?) ON CONFLICT(chat_id,name) DO UPDATE SET text=excluded.text",
+                 (chat_id,name.lower(),text)); conn.commit()
+def get_note(conn, chat_id, name):
+    r=conn.execute("SELECT text FROM notes WHERE chat_id=? AND name=?",(chat_id,name.lower())).fetchone()
+    return r[0] if r else None
+def save_filter(conn, chat_id, keyword, reply):
+    conn.execute("INSERT INTO filters(chat_id,keyword,reply) VALUES(?,?,?) ON CONFLICT(chat_id,keyword) DO UPDATE SET reply=excluded.reply",
+                 (chat_id,keyword.lower(),reply)); conn.commit()
+def match_filter(conn, chat_id, text):
+    low=(text or "").lower()
+    for kw,reply in conn.execute("SELECT keyword,reply FROM filters WHERE chat_id=?",(chat_id,)):
+        if re.search(r"\b"+re.escape(kw)+r"\b", low): return reply
+    return None
+def locked_types(conn, chat_id):
+    raw=get_setting(conn,chat_id,"locks","")
+    return [x for x in raw.split(",") if x]
+def set_lock(conn, chat_id, kind, on):
+    cur=set(locked_types(conn,chat_id))
+    (cur.add if on else cur.discard)(kind)
+    set_setting(conn,chat_id,"locks",",".join(sorted(cur)))
+    return sorted(cur)
+def message_lock_kind(msg):
+    """Which lock type this message matches, or ''."""
+    text=msg.get("text","") or msg.get("caption","") or ""
+    if msg.get("sticker"): return "sticker"
+    if msg.get("animation"): return "gif"
+    if msg.get("photo"): return "photo"
+    if msg.get("video") or msg.get("video_note"): return "video"
+    if msg.get("voice"): return "voice"
+    if msg.get("audio"): return "audio"
+    if msg.get("document"): return "document"
+    if msg.get("poll"): return "poll"
+    if msg.get("contact"): return "contact"
+    if msg.get("location") or msg.get("venue"): return "location"
+    if msg.get("forward_origin") or msg.get("forward_from") or msg.get("forward_from_chat"): return "forward"
+    if msg.get("via_bot"): return "inline"
+    if contains_link(text): return "url"
+    if mention_count(text)>=1 and "@" in text: return "mention"
+    return ""
+def rules_text(conn, chat_id):
+    return get_setting(conn,chat_id,"rules","") or RULES
+def welcome_text(conn, chat_id, user, chat):
+    return fill_placeholders(get_setting(conn,chat_id,"welcome_text","") or WELCOME, user, chat)
+def goodbye_text(conn, chat_id, user, chat):
+    return fill_placeholders(get_setting(conn,chat_id,"goodbye_text","") or
+        "👋 {name} left {chat}. Sayonara, shinobi!", user, chat)
+def add_reminder(conn, chat_id, user_id, text, due):
+    cur=conn.execute("INSERT INTO reminders(chat_id,user_id,text,due) VALUES(?,?,?,?)",
+                     (chat_id,user_id,text,int(due))); conn.commit(); return cur.lastrowid
+def due_reminders(conn, now=None):
+    return conn.execute("SELECT id,chat_id,user_id,text FROM reminders WHERE done=0 AND due<=?",
+                        (int(now or time.time()),)).fetchall()
+def create_giveaway(conn, chat_id, prize, ends_at, created_by):
+    cur=conn.execute("INSERT INTO giveaways(chat_id,prize,ends_at,created_by) VALUES(?,?,?,?)",
+                     (chat_id,prize,int(ends_at),created_by)); conn.commit(); return cur.lastrowid
+def join_giveaway(conn, gid, user):
+    g=conn.execute("SELECT status FROM giveaways WHERE id=?",(gid,)).fetchone()
+    if not g or g[0]!="open": return False
+    conn.execute("INSERT OR IGNORE INTO giveaway_entries(giveaway_id,user_id,name) VALUES(?,?,?)",
+                 (gid,user.get("id"),user.get("first_name","shinobi"))); conn.commit(); return True
+def draw_giveaway(conn, gid):
+    entries=conn.execute("SELECT user_id,name FROM giveaway_entries WHERE giveaway_id=?",(gid,)).fetchall()
+    if not entries: return None
+    winner=random.choice(entries)
+    conn.execute("UPDATE giveaways SET status='drawn',winner=? WHERE id=?",(winner[0],gid)); conn.commit()
+    return winner
+def parse_poll(text):
+    parts=[x.strip() for x in (text or "").split("|") if x.strip()]
+    return (parts[0],parts[1:11]) if len(parts)>=3 else (None,[])
 
 def backup_db(conn, backup_dir=BACKUP_DIR, keep=BACKUP_KEEP, now=None):
     """Consistent SQLite snapshot via backup API + rotation. Returns path."""
@@ -384,6 +486,8 @@ ABOUT = ("🛡️ Sentinel🛡️剣 — Ani World Security & Management\n\n"
     "• Raid guard + anti-spam/link/flood guard (warn → mute → ban)\n"
     "• Moderation: warn/mute/ban/kick/purge\n"
     "• Member details, profile photo, admin log, auto backup\n"
+    "• Notes, auto-reply filters, content locks, custom welcome/goodbye\n"
+    "• Poll, giveaway, reminders, timed ban/mute (tban/tmute)\n"
     "• XP ranks: Genin → Chunin → Jonin → Hokage, /anime search\n\n"
     "Commands dekhne ke liye /help, rules ke liye /rules.")
 # (command, description) - registered with setMyCommands, shown in Telegram command menu
@@ -393,24 +497,48 @@ COMMANDS = [
     ("commands", "Saare commands ki list"),
     ("about", "Bot ke baare mein information"),
     ("info", "Bot ke baare mein information"),
-    ("rules", "Ani World group rules"),
+    ("rules", "Group rules dekho"),
     ("id", "Chat ID + User ID (profile photo ke saath)"),
     ("photo", "Profile photo dekho (reply karke kisi ki bhi)"),
-    ("profile", "Apni / reply wale member ki profile photo + details"),
+    ("profile", "Profile photo + details"),
     ("member", "Member details (reply karke)"),
     ("whois", "Member details (reply karke)"),
     ("rank", "Apna XP aur rank"),
     ("top", "Top XP members"),
     ("anime", "Anime search - /anime naruto"),
     ("report", "Message par reply karke admin ko report"),
+    ("notes", "Saved notes ki list"),
+    ("get", "Note kholo - /get naam ya #naam"),
+    ("filters", "Auto-reply filters ki list"),
+    ("locks", "Locked content types dekho"),
+    ("locktypes", "Lock ho sakne wale types"),
+    ("remind", "Reminder lagao - /remind 10m text"),
+    ("reminders", "Apne pending reminders"),
+    ("join", "Giveaway join karo - /join id"),
+    ("save", "Admin: note save karo - /save naam text"),
+    ("clearnote", "Admin: note delete karo"),
+    ("filter", "Admin: auto-reply filter - /filter word reply"),
+    ("stop", "Admin: filter hatao - /stop word"),
+    ("lock", "Admin: content lock - /lock sticker"),
+    ("unlock", "Admin: content unlock - /unlock sticker"),
+    ("setrules", "Admin: group rules set karo"),
+    ("welcome", "Admin: welcome on|off"),
+    ("setwelcome", "Admin: welcome message set karo"),
+    ("goodbye", "Admin: goodbye on|off"),
+    ("setgoodbye", "Admin: goodbye message set karo"),
     ("warn", "Admin: warn do (reply) - 3 warn = 1h mute"),
     ("unwarn", "Admin: ek warn hatao (reply)"),
     ("mute", "Admin: mute karo (reply)"),
+    ("tmute", "Admin: timed mute - reply + /tmute 2h"),
     ("unmute", "Admin: unmute karo (reply)"),
     ("ban", "Admin: ban karo (reply)"),
+    ("tban", "Admin: timed ban - reply + /tban 3d"),
     ("kick", "Admin: kick karo (reply)"),
     ("unban", "Admin: unban karo (reply)"),
     ("purge", "Admin: reply se yahan tak messages delete"),
+    ("poll", "Admin: poll banao - /poll Sawal | A | B"),
+    ("giveaway", "Admin: giveaway - /giveaway 60 prize"),
+    ("draw", "Admin: giveaway winner nikalo - /draw id"),
     ("members", "Admin: recorded members list"),
     ("logs", "Admin: recent admin/guard log"),
     ("raidmode", "Admin: raid mode on|off|status"),
@@ -420,14 +548,15 @@ COMMANDS = [
     ("panel", "Owner: bot panel + stats"),
     ("backup", "Owner: database backup lo"),
 ]
+EVERYONE_CMDS = COMMANDS[:23]; ADMIN_CMDS = COMMANDS[23:-2]; OWNER_CMDS = COMMANDS[-2:]
 COMMAND_NAMES = [c for c, _ in COMMANDS]
 def commands_text():
-    lines = ["🛡️ Sentinel — saare commands", "", "👤 Sabke liye:"]
-    lines += [f"/{c} — {d}" for c, d in COMMANDS[:15]]
-    lines += ["", "🛡️ Admin ke liye:"]
-    lines += [f"/{c} — {d}" for c, d in COMMANDS[15:28]]
-    lines += ["", "👑 Owner ke liye:"]
-    lines += [f"/{c} — {d}" for c, d in COMMANDS[28:]]
+    lines = [card("🛡️ Sentinel — Command Menu", []), "", "👤 Sabke liye"]
+    lines += [f"• /{c} — {d}" for c, d in EVERYONE_CMDS]
+    lines += ["", "🛡️ Admin ke liye"]
+    lines += [f"• /{c} — {d}" for c, d in ADMIN_CMDS]
+    lines += ["", "👑 Owner ke liye"]
+    lines += [f"• /{c} — {d}" for c, d in OWNER_CMDS]
     return "\n".join(lines)
 HELP = commands_text()
 def about_text():
@@ -474,6 +603,21 @@ def sweep_captcha(conn, now=None):
             upsert_member(conn,chat_id,{"id":uid},status="kicked-unverified")
             log_admin(f"Captcha timeout kick chat {chat_id} user {uid}",conn,chat_id,0,uid,"captcha-kick")
 
+def sweep_reminders(conn, now=None):
+    for rid,chat_id,uid,text in due_reminders(conn,now):
+        conn.execute("UPDATE reminders SET done=1 WHERE id=?",(rid,)); conn.commit()
+        send(chat_id,f"⏰ Reminder: {text}",reply=False)
+def sweep_giveaways(conn, now=None):
+    now=now or time.time()
+    for gid,chat_id,prize in conn.execute(
+            "SELECT id,chat_id,prize FROM giveaways WHERE status='open' AND ends_at<=?",(int(now),)).fetchall():
+        winner=draw_giveaway(conn,gid)
+        if winner:
+            send(chat_id,card("🎁 Giveaway Result",[f"Prize: {prize}",f"🏆 Winner: {winner[1]} (ID {winner[0]})"]),reply=False)
+        else:
+            conn.execute("UPDATE giveaways SET status='drawn' WHERE id=?",(gid,)); conn.commit()
+            send(chat_id,f"🎁 Giveaway ({prize}) khatam — koi entry nahi aayi.",reply=False)
+
 def handle(msg, conn, edited=False):
     chat = msg.get("chat", {}); chat_id = chat.get("id")
     user = msg.get("from", {}); uid = user.get("id")
@@ -488,6 +632,8 @@ def handle(msg, conn, edited=False):
     left=msg.get("left_chat_member")
     if left:
         upsert_member(conn, chat_id, left, status="left")
+        if get_setting(conn,chat_id,"goodbye","off")=="on" and not left.get("is_bot"):
+            send(chat_id, goodbye_text(conn,chat_id,left,chat), reply=False)
         log_admin(f"Member left chat {chat_id} user {left.get('id')}",conn,chat_id,uid,left.get("id"),"leave")
     # new members: raid guard + welcome + captcha (text-only until verified)
     for m in msg.get("new_chat_members", []) or []:
@@ -508,14 +654,19 @@ def handle(msg, conn, edited=False):
         if get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
             pending_captcha[(chat_id, m["id"])] = (ans, time.time()+CAPTCHA_SECONDS)
-            send_banner(chat_id, WELCOME.format(name=m.get("first_name", "shinobi")) +
-                 f"\nVerify: {a} + {b} = ? (jawab likho, {CAPTCHA_SECONDS//60} min, warna kick)",
-                 reply_markup=help_keyboard())
+            wtext=welcome_text(conn,chat_id,m,chat)
+            if get_setting(conn,chat_id,"welcome")=="on":
+                send_banner(chat_id, wtext +
+                     f"\nVerify: {a} + {b} = ? (jawab likho, {CAPTCHA_SECONDS//60} min, warna kick)",
+                     reply_markup=help_keyboard())
+            else:
+                send(chat_id, f"Verify: {a} + {b} = ? (jawab likho, {CAPTCHA_SECONDS//60} min, warna kick)")
             api("restrictChatMember", chat_id=chat_id, user_id=m["id"], permissions=TEXT_ONLY)
         else:
             upsert_member(conn,chat_id,m,verified=True)
-            send_banner(chat_id, WELCOME.format(name=m.get("first_name", "shinobi")),
-                        reply_markup=help_keyboard())
+            if get_setting(conn,chat_id,"welcome")=="on":
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat),
+                            reply_markup=help_keyboard())
     if (chat_id, uid) in pending_captcha and text.strip().isdigit():
         ans,expiry=pending_captcha.pop((chat_id, uid))
         if int(text.strip()) == ans and time.time()<=expiry:
@@ -523,6 +674,14 @@ def handle(msg, conn, edited=False):
             api("restrictChatMember",chat_id=chat_id,user_id=uid,permissions=FULL_PERMS)
             send(chat_id, f"✅ Verified, {user.get('first_name','')}! Ani World mein swagat hai.")
             log_admin(f"Verified chat {chat_id} user {uid}",conn,chat_id,uid,uid,"verified")
+            return
+    # content locks (non-admin, groups): locked type = delete
+    if chat.get("type") in ("group","supergroup") and uid != OWNER_ID and not msg.get("new_chat_members"):
+        kind=message_lock_kind(msg)
+        if kind and kind in locked_types(conn,chat_id) and not is_admin(chat_id,uid):
+            api("deleteMessage",chat_id=chat_id,message_id=msg.get("message_id"))
+            log_admin(f"Lock {kind} delete chat {chat_id} user {uid}",conn,chat_id,0,uid,"lock")
+            send(chat_id,f"🔒 {LOCK_TYPES.get(kind,kind)} is group mein locked hai.",reply=False)
             return
     if not text:
         return
@@ -543,7 +702,7 @@ def handle(msg, conn, edited=False):
                     "\n\n/help — saare commands · /about — bot information" + extra,
                     reply_markup=help_keyboard())
     elif cmd == "/rules":
-        send(chat_id, RULES, reply_markup=help_keyboard())
+        send(chat_id, rules_text(conn,chat_id), reply_markup=help_keyboard())
     elif cmd in ("/help", "/commands"):
         send(chat_id, HELP, reply_markup=help_keyboard())
     elif cmd in ("/about", "/info"):
@@ -600,6 +759,105 @@ def handle(msg, conn, edited=False):
                 if OWNER_ID: send_document(OWNER_ID,path,"Sentinel backup")
             except Exception as e:
                 send(chat_id,f"Backup fail: {e}")
+    elif cmd in ("/notes","/get","/filters","/locks","/locktypes","/remind","/reminders","/join"):
+        if cmd=="/notes":
+            rows=[r[0] for r in conn.execute("SELECT name FROM notes WHERE chat_id=? ORDER BY name",(chat_id,))]
+            send(chat_id, card("📝 Notes", ["• #"+n for n in rows] or ["Abhi koi note nahi. Admin: /save naam text"]))
+        elif cmd=="/get":
+            note=get_note(conn,chat_id,args[0]) if args else None
+            send(chat_id, note or "Note nahi mila. /notes dekho.")
+        elif cmd=="/filters":
+            rows=[r[0] for r in conn.execute("SELECT keyword FROM filters WHERE chat_id=? ORDER BY keyword",(chat_id,))]
+            send(chat_id, card("🔎 Filters", ["• "+n for n in rows] or ["Abhi koi filter nahi. Admin: /filter word reply"]))
+        elif cmd=="/locks":
+            cur=locked_types(conn,chat_id)
+            send(chat_id, card("🔒 Locks", ["• "+LOCK_TYPES.get(x,x) for x in cur] or ["Kuch locked nahi hai."]))
+        elif cmd=="/locktypes":
+            send(chat_id, card("🔒 Lock types", ["• /lock "+k+" — "+v for k,v in LOCK_TYPES.items()]))
+        elif cmd=="/remind":
+            secs=parse_duration(args[0]) if args else 0
+            if not secs or len(args)<2:
+                send(chat_id,"Use: /remind 10m chai peeni hai  (10m, 2h, 3d, 1w)")
+            else:
+                add_reminder(conn,chat_id,uid," ".join(args[1:]),time.time()+secs)
+                send(chat_id,f"⏰ Reminder set — {format_duration(secs)} baad yaad dila dunga.")
+        elif cmd=="/reminders":
+            rows=conn.execute("SELECT text,due FROM reminders WHERE user_id=? AND done=0 ORDER BY due LIMIT 10",(uid,)).fetchall()
+            send(chat_id, card("⏰ Reminders", [f"• {t} — {time.strftime('%d %b %H:%M UTC',time.gmtime(d))}" for t,d in rows] or ["Koi pending reminder nahi."]))
+        elif cmd=="/join":
+            gid=int(args[0]) if args and args[0].isdigit() else 0
+            send(chat_id, "🎁 Giveaway join ho gaya, best of luck!" if gid and join_giveaway(conn,gid,user)
+                 else "Giveaway nahi mila ya band ho chuka hai.")
+    elif cmd in ("/save","/clearnote","/filter","/stop","/lock","/unlock","/setrules",
+                 "/welcome","/setwelcome","/goodbye","/setgoodbye","/poll","/giveaway","/draw"):
+        if chat.get("type")=="private" or not is_admin(chat_id,uid):
+            send(chat_id,"Admin only (group mein)."); return
+        body=" ".join(args)
+        if cmd=="/save":
+            note_text=" ".join(args[1:]) or (reply.get("text") or "")
+            if not args or not note_text: send(chat_id,"Use: /save naam text  (ya message par reply karke /save naam)")
+            else:
+                save_note(conn,chat_id,args[0],note_text)
+                send(chat_id,f"📝 Note #{args[0].lower()} save ho gaya.")
+        elif cmd=="/clearnote":
+            if args:
+                conn.execute("DELETE FROM notes WHERE chat_id=? AND name=?",(chat_id,args[0].lower())); conn.commit()
+            send(chat_id,"📝 Note delete ho gaya." if args else "Use: /clearnote naam")
+        elif cmd=="/filter":
+            if len(args)<2: send(chat_id,"Use: /filter word reply text")
+            else:
+                save_filter(conn,chat_id,args[0]," ".join(args[1:]))
+                send(chat_id,f"🔎 Filter '{args[0].lower()}' set — word aate hi auto-reply dunga.")
+        elif cmd=="/stop":
+            if args:
+                conn.execute("DELETE FROM filters WHERE chat_id=? AND keyword=?",(chat_id,args[0].lower())); conn.commit()
+            send(chat_id,"🔎 Filter hata diya." if args else "Use: /stop word")
+        elif cmd in ("/lock","/unlock"):
+            kind=(args[0].lower() if args else "")
+            if kind not in LOCK_TYPES:
+                send(chat_id,"Use: /lock sticker  — types ke liye /locktypes")
+            else:
+                cur=set_lock(conn,chat_id,kind,cmd=="/lock")
+                log_admin(f"{cmd} {kind} chat {chat_id} by {uid}",conn,chat_id,uid,0,cmd)
+                send(chat_id,card("🔒 Locks",[f"{'🔒' if cmd=='/lock' else '🔓'} {LOCK_TYPES[kind]} {'locked' if cmd=='/lock' else 'unlocked'}",
+                    "Ab locked: "+(", ".join(cur) or "kuch nahi")]))
+        elif cmd=="/setrules":
+            rules=body or (reply.get("text") or "")
+            if not rules: send(chat_id,"Use: /setrules apne rules likho")
+            else:
+                set_setting(conn,chat_id,"rules",rules)
+                send(chat_id,"📜 Rules set ho gaye. /rules se dekho.")
+        elif cmd in ("/welcome","/goodbye"):
+            key=cmd[1:]; val=(args[0].lower() if args else "")
+            if val in ("on","off"): set_setting(conn,chat_id,key,val)
+            send(chat_id,f"{'👋 Welcome' if key=='welcome' else '👋 Goodbye'}: {get_setting(conn,chat_id,key,'on' if key=='welcome' else 'off')}")
+        elif cmd in ("/setwelcome","/setgoodbye"):
+            key="welcome_text" if cmd=="/setwelcome" else "goodbye_text"
+            if not body: send(chat_id,f"Use: {cmd} message  ({{name}} {{username}} {{chat}} chalega)")
+            else:
+                set_setting(conn,chat_id,key,body)
+                send(chat_id,"👋 Message set ho gaya.")
+        elif cmd=="/poll":
+            question,options=parse_poll(body)
+            if not question: send(chat_id,"Use: /poll Sawal? | Option A | Option B")
+            else:
+                api("sendPoll",chat_id=chat_id,question=question,options=[{"text":o} for o in options],
+                    is_anonymous=False)
+        elif cmd=="/giveaway":
+            secs=parse_duration(args[0]) if args else 0
+            prize=" ".join(args[1:])
+            if not secs or not prize: send(chat_id,"Use: /giveaway 60 prize naam  (60 = minutes, ya 2h/1d)")
+            else:
+                gid=create_giveaway(conn,chat_id,prize,time.time()+secs,uid)
+                send(chat_id,card("🎁 Giveaway",[f"Prize: {prize}",f"Time: {format_duration(secs)}",
+                    f"Join: /join {gid} ya button dabao"]),
+                    reply_markup={"inline_keyboard":[[{"text":"🎁 Join Giveaway","callback_data":f"giveaway:join:{gid}"}]]})
+                log_admin(f"Giveaway {gid} chat {chat_id} prize {prize}",conn,chat_id,uid,0,"giveaway")
+        elif cmd=="/draw":
+            gid=int(args[0]) if args and args[0].isdigit() else 0
+            winner=draw_giveaway(conn,gid) if gid else None
+            send(chat_id,f"🏆 Giveaway winner: {winner[1]} (ID {winner[0]})" if winner
+                 else "Winner nahi mila — entries hain ya id sahi hai?")
     elif cmd in ("/members","/logs","/raidmode","/settings","/antilink","/captcha"):
         if chat.get("type")=="private" or not is_admin(chat_id,uid):
             send(chat_id,"Admin only (group mein)."); return
@@ -619,10 +877,17 @@ def handle(msg, conn, edited=False):
                 log_admin(f"Raid mode {mode} chat {chat_id} by {uid}",conn,chat_id,uid,0,"raidmode")
             send(chat_id,f"🚨 Raid mode: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}")
         elif cmd=="/settings":
-            send(chat_id,"⚙️ Guard settings\n"
-                 f"Anti-link: {get_setting(conn,chat_id,'antilink')}\nCaptcha: {get_setting(conn,chat_id,'captcha')}"
-                 f"\nRaid mode: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}"
-                 f"\nRaid thresholds: warn {RAID_WARN_JOINS}/{RAID_WINDOW}s, raid {RAID_JOINS}/{RAID_WINDOW}s")
+            tick=lambda v: "✅" if v=="on" else "❌"
+            send(chat_id,card("⚙️ Sentinel Settings",[
+                 f"{tick(get_setting(conn,chat_id,'antilink'))} Anti-link",
+                 f"{tick(get_setting(conn,chat_id,'captcha'))} Captcha",
+                 f"{tick(get_setting(conn,chat_id,'welcome'))} Welcome",
+                 f"{tick(get_setting(conn,chat_id,'goodbye','off'))} Goodbye",
+                 f"🔒 Locks: {', '.join(locked_types(conn,chat_id)) or 'none'}",
+                 f"📝 Notes: {conn.execute('SELECT COUNT(*) FROM notes WHERE chat_id=?',(chat_id,)).fetchone()[0]}"
+                 f" · 🔎 Filters: {conn.execute('SELECT COUNT(*) FROM filters WHERE chat_id=?',(chat_id,)).fetchone()[0]}",
+                 f"🚨 Raid mode: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}"
+                 f" (warn {RAID_WARN_JOINS}/{RAID_WINDOW}s, raid {RAID_JOINS}/{RAID_WINDOW}s)"]))
         else:
             key="antilink" if cmd=="/antilink" else "captcha"
             val=(args[0].lower() if args else "")
@@ -630,7 +895,7 @@ def handle(msg, conn, edited=False):
                 set_setting(conn,chat_id,key,val)
                 log_admin(f"{key}={val} chat {chat_id} by {uid}",conn,chat_id,uid,0,"setting")
             send(chat_id,f"{key}: {get_setting(conn,chat_id,key)}")
-    elif cmd in ("/warn", "/unwarn", "/mute", "/unmute", "/ban", "/kick", "/unban", "/purge"):
+    elif cmd in ("/warn", "/unwarn", "/mute", "/tmute", "/unmute", "/ban", "/tban", "/kick", "/unban", "/purge"):
         if chat.get("type") == "private" or not is_admin(chat_id, uid):
             send(chat_id, "Admin only (group mein)."); return
         if cmd == "/purge":
@@ -652,6 +917,19 @@ def handle(msg, conn, edited=False):
         elif cmd == "/mute":
             api("restrictChatMember", chat_id=chat_id, user_id=target, permissions={"can_send_messages": False})
             send(chat_id, "🔇 Muted.")
+        elif cmd == "/tmute":
+            secs=parse_duration(args[0]) if args else 0
+            if not secs: send(chat_id,"Use: reply + /tmute 2h  (10m, 2h, 3d, 1w)")
+            else:
+                api("restrictChatMember",chat_id=chat_id,user_id=target,
+                    permissions={"can_send_messages":False},until_date=int(time.time())+secs)
+                send(chat_id,f"🔇 {format_duration(secs)} ke liye muted.")
+        elif cmd == "/tban":
+            secs=parse_duration(args[0]) if args else 0
+            if not secs: send(chat_id,"Use: reply + /tban 3d  (10m, 2h, 3d, 1w)")
+            else:
+                api("banChatMember",chat_id=chat_id,user_id=target,until_date=int(time.time())+secs)
+                send(chat_id,f"⛔ {format_duration(secs)} ke liye banned.")
         elif cmd == "/unmute":
             api("restrictChatMember", chat_id=chat_id, user_id=target,
                 permissions={"can_send_messages": True, "can_send_photos": True, "can_send_videos": True})
@@ -693,6 +971,12 @@ def handle(msg, conn, edited=False):
                 send(chat_id,f"🛡️ {user.get('first_name','')}, {reason} allowed nahi. Strike {strikes} — {action}."
                      + (f" ({secs//60} min)" if secs else "")+" /rules dekho.", reply=False)
                 return
+        if text.startswith("#") and len(text)>1:
+            note=get_note(conn,chat_id,text[1:].split()[0])
+            if note: send(chat_id,note)
+        else:
+            freply=match_filter(conn,chat_id,text)
+            if freply: send(chat_id,fill_placeholders(freply,user,chat))
         gain = xp_for_message(text)
         if gain:
             add_xp(conn, uid, gain, user.get("first_name", ""))
@@ -707,8 +991,12 @@ def handle_callback(cb, conn):
     if not chat_id or not uid:
         return
     _REPLY_CTX.clear(); _REPLY_CTX.update(chat_id=chat_id, message_id=msg.get("message_id"))
-    if data == "menu:rules":
-        send(chat_id, RULES, reply_markup=help_keyboard())
+    if data.startswith("giveaway:join:"):
+        gid=int(data.rsplit(":",1)[1])
+        send(chat_id, "🎁 Giveaway join ho gaya, best of luck!" if join_giveaway(conn,gid,user)
+             else "Giveaway band ho chuka hai.")
+    elif data == "menu:rules":
+        send(chat_id, rules_text(conn,chat_id), reply_markup=help_keyboard())
     elif data == "menu:about":
         if not _ok(send_photo(chat_id, logo_photo(), about_text(), reply_markup=help_keyboard())):
             send(chat_id, about_text(), reply_markup=help_keyboard())
@@ -735,8 +1023,8 @@ def main():
     print("[Sentinel] polling started", flush=True)
     offset = 0; last_backup = 0
     while True:
-        try: sweep_captcha(conn)
-        except Exception as e: print(f"[captcha] {e}",flush=True)
+        try: sweep_captcha(conn); sweep_reminders(conn); sweep_giveaways(conn)
+        except Exception as e: print(f"[sweep] {e}",flush=True)
         if BACKUP_INTERVAL_HOURS>0 and time.time()-last_backup >= BACKUP_INTERVAL_HOURS*3600:
             try:
                 path=backup_db(conn); last_backup=time.time()

@@ -50,3 +50,15 @@ python -m unittest discover -s tests -v
 
 ## Deploy note
 Free permanent host only (no card). `railway.json` start command is `python -m app.main` (wrapper in `app/main.py`). Secrets only in host variables.
+
+## Multifunctional update (neat & clean)
+Inspired by classic group-manager feature sets (Rose-style), original implementation — no copied code/text.
+- **Neat clean look**: one card style everywhere, grouped command menu (everyone/admin/owner), ✅/❌ settings panel
+- **Notes**: admin `/save naam text`, anyone `/get naam`, `#naam`, `/notes`, admin `/clearnote`
+- **Filters**: admin `/filter word reply`, `/filters`, `/stop word` — keyword aate hi auto-reply (`{name}` chalega)
+- **Locks**: admin `/lock sticker|url|gif|photo|video|voice|audio|document|forward|mention|poll|contact|location|inline`, `/unlock`, `/locks`, `/locktypes` — locked type non-admin bheje to delete
+- **Timed mod**: reply + `/tmute 2h`, `/tban 3d` (10m/2h/3d/1w)
+- **Custom text**: `/setrules`, `/welcome on|off`, `/setwelcome`, `/goodbye on|off`, `/setgoodbye` (`{name} {username} {chat} {id}`)
+- **Poll**: admin `/poll Sawal? | A | B` (Telegram native poll)
+- **Giveaway**: admin `/giveaway 60 prize`, `/join id` ya Join button, time khatam par auto-draw, admin `/draw id`
+- **Reminders**: `/remind 10m text`, `/reminders` — time par bot yaad dilata hai

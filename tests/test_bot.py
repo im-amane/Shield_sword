@@ -175,3 +175,101 @@ class CommandsProfilePhoto(unittest.TestCase):
         self.assertIn("answerCallbackQuery", methods)
         sent = [kw for m, kw in self.calls if m == "sendMessage"]
         self.assertIn("Ani World Rules", sent[-1]["text"])
+
+class Multifunctional(unittest.TestCase):
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        main.OWNER_ID=7
+        main.api=lambda method,**kw:(self.calls.append((method,kw)),
+            {"ok":True,"result":{"username":"sentinel_bot","status":"member"}})[1]
+    def tearDown(self):
+        main.api=main.orig_api if hasattr(main,"orig_api") else self.orig_api
+        main.OWNER_ID=self.orig_owner; main._REPLY_CTX.clear()
+    def msg(self,text,uid=7,mid=10,**extra):
+        m={"message_id":mid,"chat":{"id":-5,"type":"supergroup","title":"Ani World"},
+           "from":{"id":uid,"first_name":"Amane","username":"amane"},"text":text}
+        m.update(extra); return m
+    def sent(self):
+        return [kw for m,kw in self.calls if m=="sendMessage"]
+    def test_duration_poll_placeholders(self):
+        self.assertEqual(main.parse_duration("10m"),600)
+        self.assertEqual(main.parse_duration("2h"),7200)
+        self.assertEqual(main.parse_duration("3d"),259200)
+        self.assertEqual(main.parse_duration("60"),3600)
+        self.assertEqual(main.parse_duration("abc"),0)
+        self.assertEqual(main.format_duration(7200),"2 hours")
+        self.assertEqual(main.parse_poll("Best? | Naruto | Luffy"),("Best?",["Naruto","Luffy"]))
+        self.assertEqual(main.parse_poll("only one"),(None,[]))
+        self.assertIn("Amane",main.fill_placeholders("Hi {name} {chat}",{"first_name":"Amane"},{"title":"Ani World"}))
+    def test_notes_filters(self):
+        c=main.db()
+        main.handle(self.msg("/save faq Anime legal sites par dekho"),c)
+        main.handle(self.msg("/get faq",uid=8,mid=11),c)
+        self.assertIn("legal sites",self.sent()[-1]["text"])
+        main.handle(self.msg("#faq",uid=8,mid=12),c)
+        self.assertIn("legal sites",self.sent()[-1]["text"])
+        main.handle(self.msg("/notes",uid=8,mid=13),c)
+        self.assertIn("#faq",self.sent()[-1]["text"])
+        main.handle(self.msg("/filter naruto Best anime hai {name}!",mid=14),c)
+        main.handle(self.msg("naruto kab aayega",uid=8,mid=15),c)
+        self.assertIn("Best anime hai Amane!",self.sent()[-1]["text"])
+        main.handle(self.msg("/stop naruto",mid=16),c)
+        self.assertIsNone(main.match_filter(c,-5,"naruto"))
+        main.handle(self.msg("/clearnote faq",mid=17),c)
+        self.assertIsNone(main.get_note(c,-5,"faq"))
+    def test_locks_enforced(self):
+        c=main.db()
+        main.handle(self.msg("/lock sticker"),c)
+        self.assertEqual(main.locked_types(c,-5),["sticker"])
+        self.calls.clear()
+        main.handle(self.msg("",uid=8,mid=11,sticker={"file_id":"x"}),c)
+        self.assertIn("deleteMessage",[m for m,_ in self.calls])
+        main.handle(self.msg("/unlock sticker",mid=12),c)
+        self.assertEqual(main.locked_types(c,-5),[])
+        self.assertEqual(main.message_lock_kind({"photo":[{}]}),"photo")
+        self.assertEqual(main.message_lock_kind({"text":"see t.me/x"}),"url")
+    def test_tban_tmute_setrules_welcome_goodbye(self):
+        c=main.db()
+        reply={"message_id":1,"from":{"id":8,"first_name":"Bad"}}
+        main.handle(self.msg("/tmute 2h",reply_to_message=reply),c)
+        mute=[kw for m,kw in self.calls if m=="restrictChatMember"][-1]
+        self.assertGreater(mute["until_date"],0)
+        main.handle(self.msg("/tban 3d",mid=11,reply_to_message=reply),c)
+        ban=[kw for m,kw in self.calls if m=="banChatMember"][-1]
+        self.assertGreater(ban["until_date"],mute["until_date"])
+        main.handle(self.msg("/setrules Apne rules: respect karo",mid=12),c)
+        main.handle(self.msg("/rules",uid=8,mid=13),c)
+        self.assertIn("respect karo",self.sent()[-1]["text"])
+        main.handle(self.msg("/setwelcome Yo {name}, {chat} mein swagat!",mid=14),c)
+        self.assertIn("Yo New, Ani World",main.welcome_text(c,-5,{"first_name":"New"},{"title":"Ani World"}))
+        main.handle(self.msg("/goodbye on",mid=15),c)
+        main.handle(self.msg("",mid=16,left_chat_member={"id":9,"first_name":"Gone"}),c)
+        self.assertIn("Gone left",self.sent()[-1]["text"])
+    def test_poll_giveaway_reminder(self):
+        c=main.db()
+        main.handle(self.msg("/poll Best arc? | Pain | Marineford"),c)
+        poll=[kw for m,kw in self.calls if m=="sendPoll"][-1]
+        self.assertEqual(poll["question"],"Best arc?")
+        self.assertEqual(len(poll["options"]),2)
+        main.handle(self.msg("/giveaway 60 Premium pass",mid=11),c)
+        self.assertIn("Giveaway",self.sent()[-1]["text"])
+        main.handle(self.msg("/join 1",uid=8,mid=12),c)
+        self.assertIn("join ho gaya",self.sent()[-1]["text"])
+        main.handle_callback({"id":"cb","data":"giveaway:join:1","from":{"id":9,"first_name":"Z"},
+            "message":{"message_id":13,"chat":{"id":-5,"type":"supergroup"}}},c)
+        main.handle(self.msg("/draw 1",mid=14),c)
+        self.assertIn("winner",self.sent()[-1]["text"])
+        main.handle(self.msg("/remind 10m chai peeni hai",uid=8,mid=15),c)
+        self.assertIn("Reminder set",self.sent()[-1]["text"])
+        rid=main.add_reminder(c,-5,8,"due wala",0)
+        main.sweep_reminders(c,now=9999999999)
+        self.assertIn("due wala",self.sent()[-1]["text"])
+    def test_neat_clean_help_settings(self):
+        self.assertIn("Command Menu",main.HELP)
+        for needed in ("save","filter","lock","tban","tmute","setrules","setwelcome",
+                       "setgoodbye","poll","giveaway","remind"):
+            self.assertIn(needed,main.COMMAND_NAMES)
+        c=main.db()
+        main.handle(self.msg("/settings"),c)
+        self.assertIn("Sentinel Settings",self.sent()[-1]["text"])
+        self.assertIn("Locks:",self.sent()[-1]["text"])
