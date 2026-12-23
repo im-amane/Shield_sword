@@ -583,8 +583,28 @@ def _reply_kw(chat_id, kw):
 _SEND_REDIRECT = {}  # {group_chat_id: pm_chat_id} - /connect PM management ke liye
 def _dest(chat_id):
     return _SEND_REDIRECT.get(chat_id, chat_id)
+def as_card(text):
+    """Clean look: multi-line reply = short card (pehli line title), 1 line = short hi hai."""
+    text = (text or "").strip()
+    if not text or "─" in text:
+        return text
+    lines = [l for l in text.splitlines()]
+    return card(lines[0], lines[1:]) if len(lines) > 1 else text
+def _default_kb():
+    return {"inline_keyboard": [[{"text": "📜 Rules", "callback_data": "m:rules"},
+                                  {"text": "🏠 Home", "callback_data": "m:home"}]]}
+def _clean_kw(kw):
+    """Har reply par inline buttons default; raw/no_buttons sirf internal/user-content ke liye."""
+    raw = kw.pop("raw", False)
+    if kw.pop("no_buttons", False):
+        kw.pop("reply_markup", None)
+    elif "reply_markup" not in kw:
+        kw["reply_markup"] = _default_kb()
+    return raw
 def send(chat_id, text, **kw):
     chat_id = _dest(chat_id)
+    if not _clean_kw(kw):
+        text = as_card(text)
     return api("sendMessage", chat_id=chat_id, text=text, **_reply_kw(chat_id, kw))
 def _multipart(method, fields, file_field, filename, data, ctype="image/jpeg"):
     if not TOKEN: return None
@@ -613,6 +633,8 @@ def _photo_bytes(photo):
 def send_photo(chat_id, photo, caption="", **kw):
     """Photo ke saath reply. photo = bytes | local path | URL | Telegram file_id."""
     chat_id = _dest(chat_id)
+    if not _clean_kw(kw):
+        caption = as_card(caption)
     kw = _reply_kw(chat_id, kw)
     caption = (caption or "")[:1024]  # Telegram caption limit
     data = _photo_bytes(photo)
@@ -662,7 +684,7 @@ def log_admin(text, conn=None, chat_id=0, actor=0, target=0, action="log"):
     if conn is not None:
         record_audit(conn, chat_id, actor, target, action, text[:500])
     if ADMIN_LOG_CHAT_ID:
-        try: send(int(ADMIN_LOG_CHAT_ID), "🛡️ "+text)
+        try: send(int(ADMIN_LOG_CHAT_ID), "🛡️ "+text, no_buttons=True, raw=True)
         except ValueError: pass  # galat chat id set hai, audit table mein log ho gaya
 
 def send_document(chat_id, path, caption=""):
@@ -846,7 +868,81 @@ def back_keyboard(back=None):
 def main_menu_text():
     return card("🛡️ Sentinel — Ani World", ["Kya chahiye? Button dabao 👇"])
 HELP = main_menu_text()
-ADMIN_PAGES = {"admin", "settings", "locks", "members", "logs", "raid"}
+ADMIN_PAGES = {"admin", "manage", "security", "settings", "locks", "members",
+               "logs", "raid", "approved", "blocklist", "disabled", "allowlist", "fed"}
+LOCK_CANON = ["url", "sticker", "gif", "photo", "video", "voice", "audio",
+              "document", "forward", "mention", "poll", "contact", "location", "inline"]
+SLOW_STEPS = [0, 5, 10, 30, 60]
+def _tick(conn, chat_id, key, default="on"):
+    return "✅" if get_setting(conn, chat_id, key, default) == "on" else "❌"
+def _slow_secs(conn, chat_id):
+    try: return int(get_setting(conn, chat_id, "slow", "0") or 0)
+    except ValueError: return 0
+def _back_admin():
+    return [_btn("⬅️ Admin", "m:admin")] + HOME_ROW
+def admin_keyboard():
+    return _kb([
+        [_btn("🧭 Manage", "m:manage"), _btn("🛡️ Security", "m:security")],
+        [_btn("⚙️ Settings", "m:settings"), _btn("🔒 Locks", "m:locks")],
+        [_btn("👥 Members", "m:members"), _btn("📜 Logs", "m:logs")],
+        [_btn("🚨 Raid Mode", "m:raid"), _btn("📋 Commands", "m:commands")],
+        HOME_ROW])
+def settings_keyboard(conn, chat_id):
+    """Sab automation ek jagah, button dabao = on/off (same message refresh)."""
+    raid_on = raid_guard.in_raid(chat_id)
+    return _kb([
+        [_btn(f"{_tick(conn,chat_id,'antilink')} Anti-link", "m:tog:antilink"),
+         _btn(f"{_tick(conn,chat_id,'captcha')} Captcha", "m:tog:captcha")],
+        [_btn(f"{_tick(conn,chat_id,'welcome')} Welcome", "m:tog:welcome"),
+         _btn(f"{_tick(conn,chat_id,'goodbye','off')} Goodbye", "m:tog:goodbye")],
+        [_btn(f"{_tick(conn,chat_id,'clean','off')} Clean join/leave", "m:tog:clean"),
+         _btn(f"{_tick(conn,chat_id,'night','off')} Night mode", "m:tog:night")],
+        [_btn(f"🐌 Slow: {_slow_secs(conn,chat_id)}s", "m:slow"),
+         _btn(f"{'✅' if raid_on else '❌'} Raid mode", "m:raid:toggle")],
+        [_btn("🔒 Locks", "m:locks"), _btn("🛡️ Security", "m:security")],
+        _back_admin()])
+def security_keyboard(conn, chat_id):
+    raid_on = raid_guard.in_raid(chat_id)
+    return _kb([
+        [_btn(f"{_tick(conn,chat_id,'antilink')} Anti-link", "m:tog:antilink"),
+         _btn(f"{_tick(conn,chat_id,'captcha')} Captcha", "m:tog:captcha")],
+        [_btn(f"{'✅' if raid_on else '❌'} Raid mode", "m:raid:toggle"),
+         _btn(f"{_tick(conn,chat_id,'night','off')} Night mode", "m:tog:night")],
+        [_btn(f"🐌 Slow: {_slow_secs(conn,chat_id)}s", "m:slow"),
+         _btn(f"{_tick(conn,chat_id,'clean','off')} Clean join/leave", "m:tog:clean")],
+        [_btn("🔒 Locks", "m:locks"),
+         _btn(f"🚫 Block: {get_setting(conn,chat_id,'block_action','delete')}", "m:blockaction")],
+        [_btn("✅ Approved", "m:approved"), _btn("🚫 Blocklist", "m:blocklist")],
+        _back_admin()])
+def locks_keyboard(conn, chat_id):
+    cur = set(locked_types(conn, chat_id))
+    rows = []
+    for i in range(0, len(LOCK_CANON), 2):
+        rows.append([_btn(f"{'🔒' if k in cur else '🔓'} {LOCK_TYPES[k]}", f"m:lock:{k}")
+                     for k in LOCK_CANON[i:i+2]])
+    rows.append(_back_admin())
+    return _kb(rows)
+def manage_keyboard():
+    return _kb([
+        [_btn("👥 Members", "m:members"), _btn("📜 Logs", "m:logs")],
+        [_btn("📝 Notes", "m:notes"), _btn("🔎 Filters", "m:filters")],
+        [_btn("✅ Approved", "m:approved"), _btn("🚫 Blocklist", "m:blocklist")],
+        [_btn("🚫 Disabled cmds", "m:disabled"), _btn("✅ Allowlist", "m:allowlist")],
+        [_btn("🌐 Federation", "m:fed"), _btn("⚙️ Settings", "m:settings")],
+        _back_admin()])
+def member_keyboard(target_id, is_admin_user=False):
+    """Member card buttons; admin ko action buttons bhi (confirm ke baad lagega)."""
+    rows = [[_btn("👤 Profile", f"m:member:{target_id}"),
+             _btn("🏆 Rank", f"m:rankm:{target_id}")]]
+    if is_admin_user:
+        rows += [[_btn("⚠️ Warn", f"m:act:warn:{target_id}"),
+                  _btn("🔇 Mute", f"m:act:mute:{target_id}")],
+                 [_btn("🔊 Unmute", f"m:act:unmute:{target_id}"),
+                  _btn("✅ Approve", f"m:act:approve:{target_id}")],
+                 [_btn("⛔ Ban", f"m:act:ban:{target_id}"),
+                  _btn("👢 Kick", f"m:act:kick:{target_id}")]]
+    rows.append([_btn("📜 Rules", "m:rules")] + HOME_ROW)
+    return _kb(rows)
 def menu_page(page, conn, chat_id, user, is_admin_user=False):
     """(short text, keyboard) for one menu page. Ek page = ek topic, mix nahi."""
     uid = (user or {}).get("id")
@@ -862,18 +958,31 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
         return card(f"👤 {name}", [
             f"Rank: {rank_for_xp(xp)} · XP: {xp}",
             f"User ID: `{uid}`" + (f" · @{uname}" if uname else ""),
-            "Photo ke liye /photo bhejo."]), back_keyboard()
+            "Photo ke liye /photo bhejo."]), _kb([
+            [_btn("🏆 Top XP", "m:top"), _btn("📜 Rules", "m:rules")], HOME_ROW])
     if page == "top":
         rows = conn.execute("SELECT name,xp FROM xp ORDER BY xp DESC LIMIT 10").fetchall()
-        lines = [f"{i+1}. {n or 'shinobi'} — {x} XP" for i, (n, x) in enumerate(rows)]
-        return card("🏆 Top XP", lines or ["Abhi koi XP nahi."]), back_keyboard()
+        lines = [f"{i+1}. {n or 'shinobi'} — {x} XP ({rank_for_xp(x)})"
+                 for i, (n, x) in enumerate(rows)]
+        return card("🏆 Ani World Top", lines or ["Abhi koi XP nahi — group mein chat karo!"]), _kb([
+            [_btn("👤 Profile", "m:profile")] + HOME_ROW])
     if page == "anime":
         return card("🎌 Anime Search", ["Likh ke bhejo:", "/anime naruto"]), back_keyboard()
     if page == "notes":
         rows = [r[0] for r in conn.execute(
             "SELECT name FROM notes WHERE chat_id=? ORDER BY name LIMIT 20", (chat_id,))]
+        btns = [_btn("📝 " + n, f"m:note:{n}") for n in rows
+                if len(("m:note:" + n).encode()) <= 60][:12]
+        kb_rows = [btns[i:i+2] for i in range(0, len(btns), 2)]
+        kb_rows.append([_btn("⬅️ Manage", "m:manage")] + HOME_ROW if is_admin_user else HOME_ROW)
         lines = [" ".join("#" + n for n in rows)] if rows else ["Abhi koi note nahi."]
-        return card("📝 Notes", lines + ["Kholne ke liye #naam bhejo."]), back_keyboard()
+        return card("📝 Notes", lines + ["Button dabao ya #naam bhejo."]), _kb(kb_rows)
+    if page == "filters":
+        rows = [r[0] for r in conn.execute(
+            "SELECT keyword FROM filters WHERE chat_id=? ORDER BY keyword LIMIT 20", (chat_id,))]
+        return card("🔎 Filters", ["• " + n for n in rows] or
+                    ["Abhi koi filter nahi. Admin: /filter word reply"]), _kb([
+            [_btn("⬅️ Manage", "m:manage")] + HOME_ROW if is_admin_user else HOME_ROW])
     if page == "remind":
         rows = conn.execute("SELECT text,due FROM reminders WHERE user_id=? AND done=0 "
                             "ORDER BY due LIMIT 5", (uid,)).fetchall()
@@ -894,49 +1003,100 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             "📜 Admin log · 💾 Auto backup",
             "",
             "Setup: Add button dabao, phir admin rights do",
-            "(Delete, Restrict, Ban). Bas, guard shuru."]), back_keyboard()
-    if page == "commands":
-        return commands_text(), back_keyboard()
-    if page == "admin":
-        return card("🛡️ Admin", ["Kya manage karna hai?"]), _kb([
-            [_btn("⚙️ Settings", "m:settings"), _btn("🔒 Locks", "m:locks")],
-            [_btn("👥 Members", "m:members"),   _btn("📜 Logs", "m:logs")],
-            [_btn("🚨 Raid Mode", "m:raid")],
+            "(Delete, Restrict, Ban). Bas, guard shuru."]), _kb([
+            [_btn("🛡️ Admin Panel", "m:admin"), _btn("📋 Commands", "m:commands")],
             HOME_ROW])
+    if page == "commands":
+        return commands_text(), _kb([
+            [_btn("🛡️ Admin", "m:admin"), _btn("🛡️ Protection", "m:protection")],
+            HOME_ROW])
+    if page == "admin":
+        return card("🛡️ Admin Panel", ["Manage ya Security — button dabao 👇"]), admin_keyboard()
+    if page == "manage":
+        return card("🧭 Manage", ["Members, notes, filters, lists — sab button se."]), manage_keyboard()
+    if page == "security":
+        return card("🛡️ Security Automation", [
+            "Button dabao = on/off, wahi message refresh hoga.",
+            f"🌙 Night: {get_setting(conn,chat_id,'night_hours','23-7')} IST"
+            f" · 🐌 Slow: {_slow_secs(conn,chat_id)}s"
+            f" · 🚨 Raid: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}"]), \
+            security_keyboard(conn, chat_id)
     if page == "settings":
-        tick = lambda k, d="on": "✅" if get_setting(conn, chat_id, k, d) == "on" else "❌"
-        return card("⚙️ Settings", ["Button dabao = on/off"]), _kb([
-            [_btn(f"{tick('antilink')} Anti-link", "m:tog:antilink"),
-             _btn(f"{tick('captcha')} Captcha", "m:tog:captcha")],
-            [_btn(f"{tick('welcome')} Welcome", "m:tog:welcome"),
-             _btn(f"{tick('goodbye','off')} Goodbye", "m:tog:goodbye")],
-            [_btn(f"{tick('clean','off')} Clean join/leave", "m:tog:clean"),
-             _btn(f"{tick('night','off')} Night mode", "m:tog:night")],
-            [_btn("⬅️ Admin", "m:admin")] + HOME_ROW])
+        return card("⚙️ Sentinel Settings", [
+            f"{_tick(conn,chat_id,'antilink')} Anti-link · {_tick(conn,chat_id,'captcha')} Captcha"
+            f" · {_tick(conn,chat_id,'welcome')} Welcome · {_tick(conn,chat_id,'goodbye','off')} Goodbye",
+            f"{_tick(conn,chat_id,'clean','off')} Clean · {_tick(conn,chat_id,'night','off')} Night"
+            f" ({get_setting(conn,chat_id,'night_hours','23-7')} IST) · 🐌 Slow: {_slow_secs(conn,chat_id)}s",
+            f"🔒 Locks: {', '.join(locked_types(conn,chat_id)) or 'none'}",
+            f"📝 Notes: {conn.execute('SELECT COUNT(*) FROM notes WHERE chat_id=?',(chat_id,)).fetchone()[0]}"
+            f" · 🔎 Filters: {conn.execute('SELECT COUNT(*) FROM filters WHERE chat_id=?',(chat_id,)).fetchone()[0]}",
+            f"🚨 Raid mode: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}"
+            f" (warn {RAID_WARN_JOINS}/{RAID_WINDOW}s, raid {RAID_JOINS}/{RAID_WINDOW}s)",
+            "Button dabao = on/off"]), settings_keyboard(conn, chat_id)
     if page == "locks":
         cur = locked_types(conn, chat_id)
-        lines = ["Locked: " + (", ".join(cur) if cur else "kuch nahi"),
-                 "Lagao: /lock sticker · Hatao: /unlock sticker",
-                 "Types: /locktypes"]
-        return card("🔒 Locks", lines), back_keyboard("admin")
+        if is_admin_user:
+            return card("🔒 Locks", [
+                "Locked: " + (", ".join(cur) if cur else "kuch nahi"),
+                "Button dabao = lock/unlock"]), locks_keyboard(conn, chat_id)
+        return card("🔒 Locks", ["• " + LOCK_TYPES.get(x, x) for x in cur]
+                    or ["Kuch locked nahi hai."]), back_keyboard()
     if page == "members":
         total = conn.execute("SELECT COUNT(*) FROM members WHERE chat_id=?",
                              (chat_id,)).fetchone()[0]
-        rows = conn.execute("SELECT first_name,msg_count FROM members WHERE chat_id=? "
-                            "ORDER BY last_seen DESC LIMIT 5", (chat_id,)).fetchall()
-        lines = [f"Total recorded: {total}"] + \
-                [f"• {n or 'shinobi'} — {c} msgs" for n, c in rows]
-        return card("👥 Members", lines), back_keyboard("admin")
+        rows = conn.execute("SELECT first_name,username,msg_count,status FROM members "
+                            "WHERE chat_id=? ORDER BY last_seen DESC LIMIT 10", (chat_id,)).fetchall()
+        lines = [f"Recorded members: {total}"] + [
+            f"• {n or 'shinobi'}{' @'+u if u else ''} — {c} msgs, {st}"
+            for n, u, c, st in rows]
+        return card("👥 Members", lines), _kb([
+            [_btn("🧭 Manage", "m:manage")] + _back_admin()])
     if page == "logs":
-        rows = conn.execute("SELECT ts,action FROM audit WHERE chat_id=? "
-                            "ORDER BY id DESC LIMIT 5", (chat_id,)).fetchall()
-        lines = [f"{time.strftime('%d %b %H:%M', time.gmtime(ts))} {a}" for ts, a in rows]
-        return card("📜 Logs", lines or ["Abhi koi entry nahi."]), back_keyboard("admin")
+        rows = conn.execute("SELECT ts,action,actor,target FROM audit WHERE chat_id=? "
+                            "ORDER BY id DESC LIMIT 10", (chat_id,)).fetchall()
+        lines = [f"{time.strftime('%d %b %H:%M', time.gmtime(ts))} {a} actor {ac} target {tg}"
+                 for ts, a, ac, tg in rows]
+        return card("📜 Admin Log", lines or ["Abhi koi entry nahi."]), _kb([
+            [_btn("🧭 Manage", "m:manage")] + _back_admin()])
     if page == "raid":
         on = raid_guard.in_raid(chat_id)
-        return card("🚨 Raid Mode", [f"Abhi: {'ON' if on else 'OFF'}"]), _kb([
+        return card("🚨 Raid Mode", [f"Abhi: {'ON' if on else 'OFF'}",
+                    "ON = naye member text-only + captcha"]), _kb([
             [_btn("🚨 ON karo", "m:raid:on"), _btn("✅ OFF karo", "m:raid:off")],
-            [_btn("⬅️ Admin", "m:admin")] + HOME_ROW])
+            [_btn("🛡️ Security", "m:security")] + _back_admin()])
+    if page == "approved":
+        rows = approved_users(conn, chat_id)
+        return card("✅ Approved Members",
+                    [f"• `{u}`" for u in rows] or ["Koi approved nahi. /approve (reply/id)"]), _kb([
+            [_btn("🧭 Manage", "m:manage")] + _back_admin()])
+    if page == "blocklist":
+        words = blockwords(conn, chat_id)
+        return card("🚫 Blocklist", [
+            "Words: " + (", ".join(words) if words else "khaali hai"),
+            f"Action: {get_setting(conn,chat_id,'block_action','delete')}"
+            " — Security page se badlo"]), _kb([
+            [_btn("🛡️ Security", "m:security")] + _back_admin()])
+    if page == "disabled":
+        cur = disabled_cmds(conn, chat_id)
+        return card("🚫 Disabled Commands",
+                    [" ".join("/" + c for c in cur)] if cur
+                    else ["Koi command band nahi hai."]), _kb([
+            [_btn("🧭 Manage", "m:manage")] + _back_admin()])
+    if page == "allowlist":
+        doms = allowed_domains(conn, chat_id)
+        return card("✅ Allowlist",
+                    ["• " + d for d in doms] or ["Khaali hai. /allow youtube.com"]), _kb([
+            [_btn("🧭 Manage", "m:manage")] + _back_admin()])
+    if page == "fed":
+        fed = chat_federation(conn, chat_id)
+        if not fed:
+            lines = ["Ye group kisi federation mein nahi hai.", "/newfed naam ya /joinfed fed_id"]
+        else:
+            lines = [f"{fed['name']} (`{fed['fed_id']}`)",
+                     f"Linked groups: {len(fed_chats(conn, fed['fed_id']))}"
+                     f" · Fed bans: {len(fed_bans(conn, fed['fed_id']))}"]
+        return card("🌐 Federation", lines), _kb([
+            [_btn("🧭 Manage", "m:manage")] + _back_admin()])
     return main_menu_text(), main_keyboard()  # home / unknown page
 def register_bot_profile(api_func=None):
     """Set bot name/about/description + command menu in Telegram (startup par)."""
@@ -1007,7 +1167,7 @@ def _handle(msg, conn, edited=False):
     if left:
         upsert_member(conn, chat_id, left, status="left")
         if get_setting(conn,chat_id,"goodbye","off")=="on" and not left.get("is_bot"):
-            send(chat_id, goodbye_text(conn,chat_id,left,chat), reply=False)
+            send(chat_id, goodbye_text(conn,chat_id,left,chat), reply=False, no_buttons=True)
         log_admin(f"Member left chat {chat_id} user {left.get('id')}",conn,chat_id,uid,left.get("id"),"leave")
     # new members: raid guard + welcome + captcha (text-only until verified)
     for m in msg.get("new_chat_members", []) or []:
@@ -1028,16 +1188,16 @@ def _handle(msg, conn, edited=False):
         level,count=raid_guard.record_join(chat_id)
         if level=="warn":
             log_admin(f"⚠️ Raid warning chat {chat_id}: {count} joins/{RAID_WINDOW}s",conn,chat_id,0,m["id"],"raid-warn")
-            if OWNER_ID: send(OWNER_ID,f"⚠️ Ani World raid warning: chat {chat_id}, {count} joins in {RAID_WINDOW}s.")
+            if OWNER_ID: send(OWNER_ID,f"⚠️ Ani World raid warning: chat {chat_id}, {count} joins in {RAID_WINDOW}s.",no_buttons=True,raw=True)
         if level=="raid":
             log_admin(f"🚨 RAID MODE chat {chat_id}: {count} joins/{RAID_WINDOW}s, {RAID_MODE_SECONDS}s",conn,chat_id,0,m["id"],"raid-mode")
-            if OWNER_ID: send(OWNER_ID,f"🚨 RAID MODE ON chat {chat_id} ({count} joins/{RAID_WINDOW}s). Naye member text-only + captcha.")
+            if OWNER_ID: send(OWNER_ID,f"🚨 RAID MODE ON chat {chat_id} ({count} joins/{RAID_WINDOW}s). Naye member text-only + captcha.",no_buttons=True,raw=True)
             send(chat_id,"🚨 Raid protection ON hai. Naye members ko verify karna hoga.")
         if is_approved(conn,chat_id,m["id"]):
             # approved member: captcha nahi, seedha verified (raid mein bhi)
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("📜 Rules","m:rules")]+HOME_ROW]))
         elif get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
             pending_captcha[(chat_id, m["id"])] = (ans, time.time()+CAPTCHA_SECONDS)
@@ -1054,7 +1214,7 @@ def _handle(msg, conn, edited=False):
         else:
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("📜 Rules","m:rules")]+HOME_ROW]))
     if (chat_id, uid) in pending_captcha and text.strip().isdigit():
         ans,expiry=pending_captcha[(chat_id, uid)]
         if int(text.strip()) != ans and time.time()<=expiry:
@@ -1097,8 +1257,10 @@ def _handle(msg, conn, edited=False):
         send_banner(chat_id, main_menu_text(), reply_markup=main_keyboard())
     elif cmd == "/rules":
         send(chat_id, rules_text(conn,chat_id)[:900], reply_markup=back_keyboard())
-    elif cmd == "/help":
+    elif cmd in ("/help", "/menu"):
         send(chat_id, main_menu_text(), reply_markup=main_keyboard())
+    elif cmd == "/ping":
+        send(chat_id, card("🏓 Pong", ["Sentinel online hai. 🛡️"]))
     elif cmd == "/commands":
         send(chat_id, commands_text(), reply_markup=back_keyboard())
     elif cmd in ("/about", "/info"):
@@ -1108,17 +1270,29 @@ def _handle(msg, conn, edited=False):
     elif cmd == "/id":
         t = reply.get("from") or user
         send_profile_photo(chat_id, t.get("id"),
-                           id_text(chat_id, t.get("id"), t.get("username", "")))
-    elif cmd in ("/photo", "/profile", "/dp"):
-        t = reply.get("from") or user
-        send_profile_photo(chat_id, t.get("id"), profile_caption(conn, chat_id, t))
+                           id_text(chat_id, t.get("id"), t.get("username", "")),
+                           reply_markup=member_keyboard(t.get("id"),
+                               chat.get("type") in ("group","supergroup") and is_admin(chat_id, uid)))
+    elif cmd in ("/photo", "/profile", "/dp", "/me"):
+        t = user if cmd == "/me" else (reply.get("from") or user)
+        send_profile_photo(chat_id, t.get("id"), profile_caption(conn, chat_id, t),
+                           reply_markup=member_keyboard(t.get("id"),
+                               chat.get("type") in ("group","supergroup") and is_admin(chat_id, uid)))
     elif cmd == "/rank":
         row = conn.execute("SELECT xp FROM xp WHERE user_id=?", (target or uid,)).fetchone()
         xp = row[0] if row else 0
-        send(chat_id, f"XP: {xp} · Rank: {rank_for_xp(xp)}")
+        send(chat_id, card("🏆 Rank", [f"XP: {xp} · Rank: {rank_for_xp(xp)}"]),
+             reply_markup=member_keyboard(target or uid))
     elif cmd == "/top":
-        rows = conn.execute("SELECT name,xp FROM xp ORDER BY xp DESC LIMIT 10").fetchall()
-        send(chat_id, "🏆 Ani World Top\n" + "\n".join(f"{i+1}. {n or 'shinobi'} — {x} XP ({rank_for_xp(x)})" for i, (n, x) in enumerate(rows)) if rows else "🏆 Abhi koi XP nahi — group mein chat karo!")
+        text, kb = menu_page("top", conn, chat_id, user)
+        send(chat_id, text, reply_markup=kb)
+    elif cmd == "/admins":
+        r = api("getChatAdministrators", chat_id=chat_id)
+        admins = [a.get("user", {}) for a in ((r or {}).get("result") or [])]
+        send(chat_id, card("🛡️ Admins",
+             [f"• {a.get('first_name','shinobi')}" + (f" @{a['username']}" if a.get("username") else "")
+              for a in admins] or ["Admin list nahi mili (group mein try karo)."]),
+             reply_markup=_kb([[_btn("🛡️ Admin Panel", "m:admin")] + HOME_ROW]))
     elif cmd == "/anime":
         send(chat_id, anime_search(" ".join(args)) if args else "Use: /anime naruto")
     elif cmd == "/report":
@@ -1131,9 +1305,11 @@ def _handle(msg, conn, edited=False):
             send(chat_id, "🚨 Report admin ko bhej di.")
             log_admin(f"🚨 Report chat {chat_id}: user {target} by {uid} — {reason}",conn,chat_id,uid,target,"report")
             if OWNER_ID:
-                send(OWNER_ID, f"🚨 Ani World report: chat {chat_id}, target {target}, by {uid} — {reason}")
+                send(OWNER_ID, f"🚨 Ani World report: chat {chat_id}, target {target}, by {uid} — {reason}",no_buttons=True,raw=True)
     elif cmd in ("/member","/whois"):
-        send_profile_photo(chat_id, target or uid, member_text(conn,chat_id,target or uid))
+        send_profile_photo(chat_id, target or uid, member_text(conn,chat_id,target or uid),
+                           reply_markup=member_keyboard(target or uid,
+                               chat.get("type") in ("group","supergroup") and is_admin(chat_id, uid)))
     elif cmd == "/panel":
         if uid != OWNER_ID:
             send(chat_id, "Owner only.")
@@ -1146,7 +1322,7 @@ def _handle(msg, conn, edited=False):
                  f"\nRaid mode chats: {sum(1 for c in raid_guard.raid_until if raid_guard.in_raid(c))}"
                  f"\nGlobal bans: {q('SELECT COUNT(*) FROM gbans')}"
                  f"\nLast backup: {os.path.basename(backups[-1]) if backups else 'none yet'} ({len(backups)} kept)",
-                 reply_markup=main_keyboard())
+                 reply_markup=admin_keyboard())
     elif cmd == "/backup":
         if uid != OWNER_ID:
             send(chat_id,"Owner only.")
@@ -1183,15 +1359,17 @@ def _handle(msg, conn, edited=False):
             if val=="off": set_setting(conn,chat_id,"night","off")
             elif re.fullmatch(r"\d{1,2}-\d{1,2}",val):
                 set_setting(conn,chat_id,"night","on"); set_setting(conn,chat_id,"night_hours",val)
-            send(chat_id,f"🌙 Night mode: {get_setting(conn,chat_id,'night','off')}"
-                 f" ({get_setting(conn,chat_id,'night_hours','23-7')} IST) — set: /night 23-7")
+            text,kb=menu_page("security",conn,chat_id,user,is_admin_user=True)
+            send(chat_id,text,reply_markup=kb)
         elif cmd=="/slow":
             secs=0 if val=="off" else (int(val) if val.isdigit() else -1)
             if secs>=0: set_setting(conn,chat_id,"slow",str(secs))
-            send(chat_id,f"🐌 Slow mode: {get_setting(conn,chat_id,'slow','0')}s — set: /slow 10")
+            text,kb=menu_page("security",conn,chat_id,user,is_admin_user=True)
+            send(chat_id,text,reply_markup=kb)
         elif cmd=="/clean":
             if val in ("on","off"): set_setting(conn,chat_id,"clean",val)
-            send(chat_id,f"🧹 Clean join/leave: {get_setting(conn,chat_id,'clean','off')}")
+            text,kb=menu_page("security",conn,chat_id,user,is_admin_user=True)
+            send(chat_id,text,reply_markup=kb)
         elif cmd=="/allowlist":
             doms=allowed_domains(conn,chat_id)
             send(chat_id,card("✅ Allowlist",["• "+d for d in doms] or ["Khaali hai. /allow youtube.com"]))
@@ -1200,20 +1378,17 @@ def _handle(msg, conn, edited=False):
             send(chat_id,f"✅ {d} {'allow ho gaya' if cmd=='/allow' else 'hat gaya'}."
                  if d else f"Use: {cmd} youtube.com")
     elif cmd in ("/notes","/get","/filters","/locks","/locktypes","/remind","/reminders","/join"):
-        if cmd=="/notes":
-            rows=[r[0] for r in conn.execute("SELECT name FROM notes WHERE chat_id=? ORDER BY name",(chat_id,))]
-            send(chat_id, card("📝 Notes", ["• #"+n for n in rows] or ["Abhi koi note nahi. Admin: /save naam text"]))
+        if cmd in ("/notes","/filters","/locks","/locktypes"):
+            page={"notes":"notes","filters":"filters"}.get(cmd[1:], "locks")
+            adm=chat.get("type") in ("group","supergroup") and is_admin(chat_id,uid)
+            text,kb=menu_page(page,conn,chat_id,user,is_admin_user=adm)
+            if cmd=="/locktypes" and not adm:
+                text=card("🔒 Lock types", ["• /lock "+k+" — "+v for k,v in LOCK_TYPES.items()])
+            send(chat_id, text, reply_markup=kb)
         elif cmd=="/get":
             note=get_note(conn,chat_id,args[0]) if args else None
-            send(chat_id, note or "Note nahi mila. /notes dekho.")
-        elif cmd=="/filters":
-            rows=[r[0] for r in conn.execute("SELECT keyword FROM filters WHERE chat_id=? ORDER BY keyword",(chat_id,))]
-            send(chat_id, card("🔎 Filters", ["• "+n for n in rows] or ["Abhi koi filter nahi. Admin: /filter word reply"]))
-        elif cmd=="/locks":
-            cur=locked_types(conn,chat_id)
-            send(chat_id, card("🔒 Locks", ["• "+LOCK_TYPES.get(x,x) for x in cur] or ["Kuch locked nahi hai."]))
-        elif cmd=="/locktypes":
-            send(chat_id, card("🔒 Lock types", ["• /lock "+k+" — "+v for k,v in LOCK_TYPES.items()]))
+            send(chat_id, note or "Note nahi mila. /notes dekho.", raw=bool(note),
+                 reply_markup=_kb([[_btn("📝 Notes","m:notes")]+HOME_ROW]))
         elif cmd=="/remind":
             secs=parse_duration(args[0]) if args else 0
             if not secs or len(args)<2:
@@ -1259,8 +1434,8 @@ def _handle(msg, conn, edited=False):
             else:
                 cur=set_lock(conn,chat_id,kind,cmd=="/lock")
                 log_admin(f"{cmd} {kind} chat {chat_id} by {uid}",conn,chat_id,uid,0,cmd)
-                send(chat_id,card("🔒 Locks",[f"{'🔒' if cmd=='/lock' else '🔓'} {LOCK_TYPES[kind]} {'locked' if cmd=='/lock' else 'unlocked'}",
-                    "Ab locked: "+(", ".join(cur) or "kuch nahi")]))
+                text,kb=menu_page("locks",conn,chat_id,user,is_admin_user=True)
+                send(chat_id,text,reply_markup=kb)
         elif cmd=="/setrules":
             rules=body or (reply.get("text") or "")
             if not rules: send(chat_id,"Use: /setrules apne rules likho")
@@ -1282,7 +1457,7 @@ def _handle(msg, conn, edited=False):
             if not question: send(chat_id,"Use: /poll Sawal? | Option A | Option B")
             else:
                 api("sendPoll",chat_id=chat_id,question=question,options=[{"text":o} for o in options],
-                    is_anonymous=False)
+                    is_anonymous=False,reply_markup=_kb([HOME_ROW]))
         elif cmd=="/giveaway":
             secs=parse_duration(args[0]) if args else 0
             prize=" ".join(args[1:])
@@ -1291,7 +1466,7 @@ def _handle(msg, conn, edited=False):
                 gid=create_giveaway(conn,chat_id,prize,time.time()+secs,uid)
                 send(chat_id,card("🎁 Giveaway",[f"Prize: {prize}",f"Time: {format_duration(secs)}",
                     f"Join: /join {gid} ya button dabao"]),
-                    reply_markup={"inline_keyboard":[[{"text":"🎁 Join Giveaway","callback_data":f"giveaway:join:{gid}"}]]})
+                    reply_markup=_kb([[_btn("🎁 Join Giveaway",f"giveaway:join:{gid}")],HOME_ROW]))
                 log_admin(f"Giveaway {gid} chat {chat_id} prize {prize}",conn,chat_id,uid,0,"giveaway")
         elif cmd=="/draw":
             gid=int(args[0]) if args and args[0].isdigit() else 0
@@ -1301,40 +1476,23 @@ def _handle(msg, conn, edited=False):
     elif cmd in ("/members","/logs","/raidmode","/settings","/antilink","/captcha"):
         if chat.get("type")=="private" or not is_admin(chat_id,uid):
             send(chat_id,"Admin only (group mein)."); return
-        if cmd=="/members":
-            rows=conn.execute("SELECT first_name,username,msg_count,status FROM members WHERE chat_id=? ORDER BY last_seen DESC LIMIT 15",(chat_id,)).fetchall()
-            total=conn.execute("SELECT COUNT(*) FROM members WHERE chat_id=?",(chat_id,)).fetchone()[0]
-            send(chat_id,f"👥 Recorded members: {total}\n" + "\n".join(
-                f"• {n or 'shinobi'}{' @'+u if u else ''} — {c} msgs, {st}" for n,u,c,st in rows))
-        elif cmd=="/logs":
-            rows=conn.execute("SELECT ts,action,actor,target,detail FROM audit WHERE chat_id=? ORDER BY id DESC LIMIT 15",(chat_id,)).fetchall()
-            send(chat_id,"📜 Admin log (recent)\n" + ("\n".join(
-                f"{time.strftime('%d %b %H:%M',time.gmtime(ts))} {a} actor {ac} target {tg}" for ts,a,ac,tg,d in rows) or "Abhi koi entry nahi."))
-        elif cmd=="/raidmode":
-            mode=(args[0].lower() if args else "status")
-            if mode in ("on","off"):
-                raid_guard.set_raid(chat_id,mode=="on")
-                log_admin(f"Raid mode {mode} chat {chat_id} by {uid}",conn,chat_id,uid,0,"raidmode")
-            send(chat_id,f"🚨 Raid mode: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}")
-        elif cmd=="/settings":
-            tick=lambda v: "✅" if v=="on" else "❌"
-            send(chat_id,card("⚙️ Sentinel Settings",[
-                 f"{tick(get_setting(conn,chat_id,'antilink'))} Anti-link",
-                 f"{tick(get_setting(conn,chat_id,'captcha'))} Captcha",
-                 f"{tick(get_setting(conn,chat_id,'welcome'))} Welcome",
-                 f"{tick(get_setting(conn,chat_id,'goodbye','off'))} Goodbye",
-                 f"🔒 Locks: {', '.join(locked_types(conn,chat_id)) or 'none'}",
-                 f"📝 Notes: {conn.execute('SELECT COUNT(*) FROM notes WHERE chat_id=?',(chat_id,)).fetchone()[0]}"
-                 f" · 🔎 Filters: {conn.execute('SELECT COUNT(*) FROM filters WHERE chat_id=?',(chat_id,)).fetchone()[0]}",
-                 f"🚨 Raid mode: {'ON' if raid_guard.in_raid(chat_id) else 'OFF'}"
-                 f" (warn {RAID_WARN_JOINS}/{RAID_WINDOW}s, raid {RAID_JOINS}/{RAID_WINDOW}s)"]))
+        if cmd in ("/members","/logs","/raidmode","/settings"):
+            if cmd=="/raidmode":
+                mode=(args[0].lower() if args else "status")
+                if mode in ("on","off"):
+                    raid_guard.set_raid(chat_id,mode=="on")
+                    log_admin(f"Raid mode {mode} chat {chat_id} by {uid}",conn,chat_id,uid,0,"raidmode")
+            page={"/members":"members","/logs":"logs","/raidmode":"raid","/settings":"settings"}[cmd]
+            text,kb=menu_page(page,conn,chat_id,user,is_admin_user=True)
+            send(chat_id,text,reply_markup=kb)
         else:
             key="antilink" if cmd=="/antilink" else "captcha"
             val=(args[0].lower() if args else "")
             if val in ("on","off"):
                 set_setting(conn,chat_id,key,val)
                 log_admin(f"{key}={val} chat {chat_id} by {uid}",conn,chat_id,uid,0,"setting")
-            send(chat_id,f"{key}: {get_setting(conn,chat_id,key)}")
+            text,kb=menu_page("security",conn,chat_id,user,is_admin_user=True)
+            send(chat_id,text,reply_markup=kb)
     elif cmd in ("/warn", "/unwarn", "/mute", "/tmute", "/unmute", "/ban", "/tban", "/kick", "/unban", "/purge"):
         if chat.get("type") == "private" or not is_admin(chat_id, uid):
             send(chat_id, "Admin only (group mein)."); return
@@ -1348,16 +1506,16 @@ def _handle(msg, conn, edited=False):
             send(chat_id, "Target ke message par reply karke command do."); return
         if cmd == "/warn":
             c = add_warn(conn, chat_id, target, 1)
-            send(chat_id, f"⚠️ Warn {c}/3")
+            send(chat_id, f"⚠️ Warn {c}/3", reply_markup=member_keyboard(target,True))
             if c >= 3:
                 api("restrictChatMember", chat_id=chat_id, user_id=target,
                     permissions={"can_send_messages": False}, until_date=int(time.time()) + 3600)
                 send(chat_id, "3 warn — 1 ghanta mute.")
         elif cmd == "/unwarn":
-            send(chat_id, f"Warn ab {add_warn(conn, chat_id, target, -1)}/3")
+            send(chat_id, f"Warn ab {add_warn(conn, chat_id, target, -1)}/3", reply_markup=member_keyboard(target,True))
         elif cmd == "/mute":
             api("restrictChatMember", chat_id=chat_id, user_id=target, permissions={"can_send_messages": False})
-            send(chat_id, "🔇 Muted.")
+            send(chat_id, "🔇 Muted.", reply_markup=member_keyboard(target,True))
         elif cmd == "/tmute":
             secs=parse_duration(args[0]) if args else 0
             if not secs: send(chat_id,"Use: reply + /tmute 2h  (10m, 2h, 3d, 1w)")
@@ -1374,16 +1532,16 @@ def _handle(msg, conn, edited=False):
         elif cmd == "/unmute":
             api("restrictChatMember", chat_id=chat_id, user_id=target,
                 permissions=FULL_PERMS)
-            send(chat_id, "🔊 Unmuted.")
+            send(chat_id, "🔊 Unmuted.", reply_markup=member_keyboard(target,True))
         elif cmd == "/ban":
-            api("banChatMember", chat_id=chat_id, user_id=target); send(chat_id, "⛔ Banned.")
+            api("banChatMember", chat_id=chat_id, user_id=target); send(chat_id, "⛔ Banned.", reply_markup=member_keyboard(target,True))
         elif cmd == "/kick":
             api("banChatMember", chat_id=chat_id, user_id=target)
             api("unbanChatMember", chat_id=chat_id, user_id=target, only_if_banned=True)
-            send(chat_id, "👢 Kicked.")
+            send(chat_id, "👢 Kicked.", reply_markup=member_keyboard(target,True))
         elif cmd == "/unban":
             api("unbanChatMember", chat_id=chat_id, user_id=target, only_if_banned=True)
-            send(chat_id, "✅ Unbanned.")
+            send(chat_id, "✅ Unbanned.", reply_markup=member_keyboard(target,True))
         log_admin(f"{cmd} chat {chat_id} target {target} by {uid}",conn,chat_id,uid,target,cmd)
     elif cmd == "/afk":
         set_afk(conn, user, " ".join(args)[:200])
@@ -1637,7 +1795,7 @@ def _handle(msg, conn, edited=False):
             if was_afk:
                 mins = max(0, int((time.time() - was_afk["since"]) // 60))
                 send(chat_id, f"👋 Welcome back, {user.get('first_name','shinobi')}! "
-                              f"AFK hat gaya ({mins} min baad).", reply=False)
+                              f"AFK hat gaya ({mins} min baad).", reply=False, no_buttons=True)
         # automated guard (groups, non-admin, non-approved): delete + escalating strikes
         if chat.get("type") in ("group", "supergroup") and uid != OWNER_ID \
                 and not is_approved(conn, chat_id, uid) and not is_admin(chat_id, uid):
@@ -1703,13 +1861,13 @@ def _handle(msg, conn, edited=False):
                 key=(chat_id,row["user_id"])
                 if time.time()-_afk_cooldown.get(key,0) >= 60:
                     _afk_cooldown[key]=time.time()
-                    send(chat_id, afk_text(row), reply=False)
+                    send(chat_id, afk_text(row), reply=False, no_buttons=True)
         if text.startswith("#") and len(text)>1:
             note=get_note(conn,chat_id,text[1:].split()[0])
-            if note: send(chat_id,note)
+            if note: send(chat_id,note,raw=True)
         else:
             freply=match_filter(conn,chat_id,text)
-            if freply: send(chat_id,fill_placeholders(freply,user,chat))
+            if freply: send(chat_id,fill_placeholders(freply,user,chat),raw=True)
         gain = xp_for_message(text)
         if gain:
             add_xp(conn, uid, gain, user.get("first_name", ""))
@@ -1788,27 +1946,108 @@ def handle_callback(cb, conn):
     legacy={"menu:rules":"rules","menu:about":"about","menu:help":"home",
             "menu:top":"top","menu:photo":"profile"}
     page=legacy.get(data, data[2:] if data.startswith("m:") else "home")
-    admin_user = uid==OWNER_ID or (chat.get("type") in ("group","supergroup")
-                                   and is_admin(chat_id,uid))
+    # PM /connect: button PM mein, kaam connected group par
+    eff_chat=chat_id
+    if chat.get("type")=="private":
+        eff_chat=get_connection(conn,uid) or chat_id
+    admin_user = uid==OWNER_ID or is_admin(eff_chat,uid)
     toast=""
+    def done(text,keyboard):
+        api("answerCallbackQuery", callback_query_id=cb.get("id"),
+            **({"text":toast} if toast else {}))
+        edit_menu(msg,text,keyboard)
+    # member card buttons
+    if page.startswith(("member:","rankm:")):
+        tid=int(page.split(":")[1]) if page.split(":")[1].lstrip("-").isdigit() else uid
+        if page.startswith("rankm:"):
+            row=conn.execute("SELECT xp FROM xp WHERE user_id=?",(tid,)).fetchone()
+            xp=row[0] if row else 0
+            done(card("🏆 Rank",[f"User ID: `{tid}`",f"XP: {xp} · Rank: {rank_for_xp(xp)}"]),
+                 member_keyboard(tid,admin_user))
+        else:
+            done(as_card(member_text(conn,eff_chat,tid)),member_keyboard(tid,admin_user))
+        return
+    if page.startswith("note:"):
+        note=get_note(conn,eff_chat,page[5:])
+        done(note or "Note nahi mila.",_kb([[_btn("⬅️ Notes","m:notes")]+HOME_ROW]))
+        return
+    if page.startswith("act:") or page.startswith("actok:"):
+        parts=page.split(":")
+        action=parts[1] if len(parts)>1 else ""
+        tid=int(parts[2]) if len(parts)>2 and parts[2].lstrip("-").isdigit() else 0
+        if not admin_user or action not in ("warn","mute","unmute","ban","kick","approve"):
+            toast="Ye sirf admin ke liye hai."
+            done("🛡️ Ye sirf admin ke liye hai.",back_keyboard()); return
+        if page.startswith("act:"):  # pehle confirm, galti se ban nahi
+            done(card("⚠️ Confirm karo",[f"{action} — user `{tid}` par lagega?"]),
+                 _kb([[_btn("✅ Haan, karo",f"m:actok:{action}:{tid}"),
+                       _btn("❌ Cancel",f"m:member:{tid}")],HOME_ROW])); return
+        if action=="warn":
+            c=add_warn(conn,eff_chat,tid,1); toast=f"Warn {c}/3"
+            if c>=3:
+                api("restrictChatMember",chat_id=eff_chat,user_id=tid,
+                    permissions={"can_send_messages":False},until_date=int(time.time())+3600)
+        elif action=="mute":
+            api("restrictChatMember",chat_id=eff_chat,user_id=tid,
+                permissions={"can_send_messages":False}); toast="Muted"
+        elif action=="unmute":
+            api("restrictChatMember",chat_id=eff_chat,user_id=tid,permissions=FULL_PERMS)
+            toast="Unmuted"
+        elif action=="ban":
+            api("banChatMember",chat_id=eff_chat,user_id=tid); toast="Banned"
+        elif action=="kick":
+            api("banChatMember",chat_id=eff_chat,user_id=tid)
+            api("unbanChatMember",chat_id=eff_chat,user_id=tid,only_if_banned=True)
+            toast="Kicked"
+        elif action=="approve":
+            if is_approved(conn,eff_chat,tid):
+                unapprove_user(conn,eff_chat,tid); toast="Approval hat gaya"
+            else:
+                approve_user(conn,eff_chat,tid,uid); toast="Approved"
+        log_admin(f"Button {action} chat {eff_chat} target {tid} by {uid}",
+                  conn,eff_chat,uid,tid,action)
+        done(card("✅ Ho gaya",[f"{action} — user `{tid}`",toast]),
+             member_keyboard(tid,admin_user)); return
     if page.startswith("tog:"):
         key=page[4:]
         if key in ("antilink","captcha","welcome","goodbye","clean","night") and admin_user:
             default="off" if key in ("goodbye","clean","night") else "on"
-            new="off" if get_setting(conn,chat_id,key,default)=="on" else "on"
-            set_setting(conn,chat_id,key,new); toast=f"{key}: {new}"
-            log_admin(f"{key}={new} chat {chat_id} by {uid}",conn,chat_id,uid,0,"setting")
+            new="off" if get_setting(conn,eff_chat,key,default)=="on" else "on"
+            set_setting(conn,eff_chat,key,new); toast=f"{key}: {new}"
+            log_admin(f"{key}={new} chat {eff_chat} by {uid}",conn,eff_chat,uid,0,"setting")
         page="settings"
+    elif page.startswith("lock:"):
+        kind=page[5:]
+        if admin_user and kind in LOCK_CANON:
+            on=kind not in locked_types(conn,eff_chat)
+            set_lock(conn,eff_chat,kind,on); toast=f"{LOCK_TYPES[kind]} {'locked' if on else 'unlocked'}"
+            log_admin(f"Button {'lock' if on else 'unlock'} {kind} chat {eff_chat} by {uid}",
+                      conn,eff_chat,uid,0,"lock")
+        page="locks"
+    elif page=="slow":
+        if admin_user:
+            cur=_slow_secs(conn,eff_chat)
+            nxt=SLOW_STEPS[(SLOW_STEPS.index(cur)+1)%len(SLOW_STEPS)] if cur in SLOW_STEPS else 0
+            set_setting(conn,eff_chat,"slow",str(nxt)); toast=f"Slow mode: {nxt}s"
+            log_admin(f"slow={nxt} chat {eff_chat} by {uid}",conn,eff_chat,uid,0,"setting")
+        page="security"
+    elif page=="blockaction":
+        if admin_user:
+            order=["delete","warn","mute","ban"]
+            cur=get_setting(conn,eff_chat,"block_action","delete")
+            nxt=order[(order.index(cur)+1)%len(order)] if cur in order else "delete"
+            set_setting(conn,eff_chat,"block_action",nxt); toast=f"Block action: {nxt}"
+            log_admin(f"block_action={nxt} chat {eff_chat} by {uid}",conn,eff_chat,uid,0,"setting")
+        page="security"
     elif page.startswith("raid:"):
         if admin_user:
-            raid_guard.set_raid(chat_id,page=="raid:on")
-            toast="Raid mode "+("ON" if page=="raid:on" else "OFF")
-            log_admin(f"Raid mode {page} chat {chat_id} by {uid}",conn,chat_id,uid,0,"raidmode")
-        page="raid"
-    api("answerCallbackQuery", callback_query_id=cb.get("id"),
-        **({"text":toast} if toast else {}))
-    text,keyboard=menu_page(page,conn,chat_id,user,is_admin_user=admin_user)
-    edit_menu(msg,text,keyboard)
+            on=(not raid_guard.in_raid(eff_chat)) if page=="raid:toggle" else page=="raid:on"
+            raid_guard.set_raid(eff_chat,on)
+            toast="Raid mode "+("ON" if on else "OFF")
+            log_admin(f"Raid mode {toast} chat {eff_chat} by {uid}",conn,eff_chat,uid,0,"raidmode")
+        page="raid" if page in ("raid:on","raid:off") else "security"
+    text,keyboard=menu_page(page,conn,eff_chat,user,is_admin_user=admin_user)
+    done(text,keyboard)
 
 def main():
     if not TOKEN:

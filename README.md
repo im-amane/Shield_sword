@@ -9,11 +9,26 @@ GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks 
 > `app/main.py` sirf Railway start wrapper hai (`python -m app.main`).
 
 ## Features
-- **Short inline menu**: `/start`/`/help` par 8 button (2 per row: Rules/Profile,
-  Top XP/Anime, Notes/Reminder, Admin/About) + **➕ Add me to your group** button.
-  Submenu wahi message edit karta hai, har page par **🏠 Home** back button.
-  Admin submenu: Settings (tap = on/off), Locks, Members, Logs, Raid Mode.
-  About → 🛡️ Protection page. `/commands` = compact naam-only list.
+- **Clean inline look — har cheez button se**: har reply short card + inline
+  buttons (**📜 Rules / 🏠 Home** default; internal log/owner alert aur
+  AFK/goodbye auto-message bina button, spam na ho). `/start`/`/help` par
+  8 button (2 per row: Rules/Profile, Top XP/Anime, Notes/Reminder,
+  Admin/About) + **➕ Add me to your group**. Submenu wahi message edit karta
+  hai (naya message nahi), har page par back + **🏠 Home**.
+  **🛡️ Admin Panel** (Admin button ya owner `/panel`): **🧭 Manage**
+  (Members/Logs/Notes/Filters/Approved/Blocklist/Disabled/Allowlist/Federation)
+  aur **🛡️ Security Automation** — anti-link, captcha, raid mode, night mode,
+  slow mode (0→5→10→30→60s cycle), clean join/leave, block action
+  (delete→warn→mute→ban cycle) sab button se on/off; **⚙️ Settings** par
+  welcome/goodbye समेत saare toggles; **🔒 Locks** page par har content type
+  ka lock/unlock button. `/settings`, `/members`, `/logs`, `/raidmode`,
+  `/locks`, `/night`, `/slow`, `/clean`, `/antilink`, `/captcha` bhi wahi
+  panel kholte hain. PM `/connect` ke baad panel buttons PM se group par
+  kaam karte hain. Notes page par har note ka button.
+- **Member card buttons**: `/member`, `/whois`, `/id`, `/photo`, `/profile`
+  par Profile/Rank/Rules/Home buttons; admin ko Warn/Mute/Unmute/Approve/
+  Ban/Kick bhi — action se pehle Confirm button, galti se ban nahi hota.
+  Moderation command replies par bhi wahi member buttons aate hain.
 - **Bot profile auto-set on startup**: name, about/description, short description
   aur poora command menu (95 commands, default/private/group/admin scopes).
   Note: bot ki apni profile photo sirf BotFather se lagti hai (`/setuserpic`);
@@ -86,7 +101,7 @@ GitHub About: `Sentinel — Ani World Telegram protection, moderation, XP ranks 
 | `/connect` | PM se group manage - /connect chat_id |
 | `/disconnect` | PM group connection hatao |
 
-Alias: `/dp` = `/photo` (menu mein nahi, phir bhi chalta hai).
+Alias (menu mein nahi, 95/100 limit bachane ke liye, phir bhi chalte hain): `/dp` = `/photo`, `/menu` = `/help`, `/me` = apna profile, `/ping`, `/admins` = admin list.
 
 ### 🛡️ Admin (group mein)
 | Command | Kaam |

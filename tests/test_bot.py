@@ -576,3 +576,128 @@ class NewFeatures(unittest.TestCase):
                        "invite","stats"):
             self.assertIn(needed,main.COMMAND_NAMES)
         self.assertLessEqual(len(main.COMMANDS),100)  # Telegram command menu limit
+
+class InlineCleanPanels(unittest.TestCase):
+    """Clean inline look: har reply card+buttons, manage/security automation panel."""
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        self.orig_photo=main.send_photo
+        main.OWNER_ID=7
+        def fake(method,**kw):
+            self.calls.append((method,kw))
+            return {"ok":True,"result":{"username":"sentinel_bot",
+                "status":"administrator" if kw.get("user_id")==7 else "member",
+                "photos":[[{"file_id":"big"}]]}}
+        main.api=fake; self.c=main.db()
+    def tearDown(self):
+        main.api=self.orig_api; main.OWNER_ID=self.orig_owner
+        main.send_photo=self.orig_photo; main._REPLY_CTX.clear()
+        main.raid_guard.set_raid(-5,False)
+    def msg(self,text,uid=7,mid=10,chat_id=-5,chat_type="supergroup",**extra):
+        m={"message_id":mid,"chat":{"id":chat_id,"type":chat_type},
+           "from":{"id":uid,"first_name":"Amane","username":"amane"},"text":text}
+        m.update(extra); return m
+    def sent(self): return [kw for m,kw in self.calls if m=="sendMessage"]
+    def cb(self,data,uid=7,chat_id=-5,chat_type="supergroup"):
+        main.handle_callback({"id":"cb","data":data,
+            "from":{"id":uid,"first_name":"Amane"},
+            "message":{"message_id":50,"chat":{"id":chat_id,"type":chat_type}}},self.c)
+    def edits(self): return [kw for m,kw in self.calls if m=="editMessageText"]
+    def btn_texts(self,kb):
+        return [b["text"] for r in kb["inline_keyboard"] for b in r]
+    def test_every_reply_card_and_buttons(self):
+        main.handle(self.msg("/afk chai",uid=8),self.c)
+        kb=self.sent()[-1]["reply_markup"]
+        self.assertEqual([b["callback_data"] for b in kb["inline_keyboard"][0]],
+                         ["m:rules","m:home"])  # default back/home har reply par
+        main.handle(self.msg("/stats",uid=8,mid=11),self.c)
+        self.assertIn("─",self.sent()[-1]["text"])  # short card
+        self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
+        main.handle(self.msg("/anime",uid=8,mid=12),self.c)
+        self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
+        self.assertEqual(main.as_card("Title\nline"),"Title\n"+"─"*18+"\nline")
+        self.assertEqual(main.as_card("ek line"),"ek line")
+    def test_security_automation_all_toggles_same_message(self):
+        self.cb("m:security")
+        labels=" ".join(self.btn_texts(self.edits()[-1]["reply_markup"]))
+        for word in ("Anti-link","Captcha","Raid","Night","Slow","Clean","Locks","Block"):
+            self.assertIn(word,labels)
+        self.assertFalse(self.sent())  # submenu = edit, naya message nahi
+        for key in ("antilink","captcha","clean","night"):
+            before=main.get_setting(self.c,-5,key,"off" if key in ("clean","night") else "on")
+            self.cb(f"m:tog:{key}")
+            after=main.get_setting(self.c,-5,key,"off" if key in ("clean","night") else "on")
+            self.assertNotEqual(before,after,key)
+        self.cb("m:slow"); self.assertEqual(main.get_setting(self.c,-5,"slow","0"),"5")
+        self.cb("m:slow"); self.assertEqual(main.get_setting(self.c,-5,"slow","0"),"10")
+        self.cb("m:raid:toggle"); self.assertTrue(main.raid_guard.in_raid(-5))
+        self.cb("m:raid:toggle"); self.assertFalse(main.raid_guard.in_raid(-5))
+        self.cb("m:blockaction")
+        self.assertEqual(main.get_setting(self.c,-5,"block_action","delete"),"warn")
+        # locks button se on/off
+        self.cb("m:locks")
+        self.assertIn("sticker"," ".join(self.btn_texts(self.edits()[-1]["reply_markup"])).lower())
+        self.cb("m:lock:sticker"); self.assertEqual(main.locked_types(self.c,-5),["sticker"])
+        self.cb("m:lock:sticker"); self.assertEqual(main.locked_types(self.c,-5),[])
+        # settings page par bhi sab toggles
+        self.cb("m:settings")
+        labels=" ".join(self.btn_texts(self.edits()[-1]["reply_markup"]))
+        for word in ("Anti-link","Captcha","Welcome","Goodbye","Clean","Night","Slow","Raid"):
+            self.assertIn(word,labels)
+        self.assertIn("Locks:",self.edits()[-1]["text"])
+    def test_admin_manage_panel_and_non_admin_blocked(self):
+        self.cb("m:admin")
+        labels=" ".join(self.btn_texts(self.edits()[-1]["reply_markup"]))
+        for word in ("Manage","Security","Settings","Locks","Members","Logs","Raid"):
+            self.assertIn(word,labels)
+        self.cb("m:manage")
+        labels=" ".join(self.btn_texts(self.edits()[-1]["reply_markup"]))
+        for word in ("Members","Logs","Notes","Filters","Approved","Blocklist","Disabled","Allowlist","Federation"):
+            self.assertIn(word,labels)
+        for page in ("m:security","m:manage","m:settings"):
+            self.cb(page,uid=99)
+            self.assertIn("sirf admin",self.edits()[-1]["text"])
+        self.cb("m:lock:photo",uid=99)  # non-admin toggle nahi kar sakta
+        self.assertEqual(main.locked_types(self.c,-5),[])
+        self.cb("m:slow",uid=99)
+        self.assertEqual(main.get_setting(self.c,-5,"slow","0"),"0")
+    def test_member_card_buttons_confirm_action(self):
+        main.upsert_member(self.c,-5,{"id":8,"first_name":"New"},count_msg=True)
+        photos=[]
+        main.send_photo=lambda chat_id,photo,caption="",**kw:(photos.append((caption,kw)),{"ok":True})[1]
+        main.handle(self.msg("/member",reply_to_message=
+            {"message_id":1,"from":{"id":8,"first_name":"New"}}),self.c)
+        labels=" ".join(self.btn_texts(photos[-1][1]["reply_markup"]))
+        for word in ("Profile","Rank","Warn","Mute","Ban","Kick","Approve","Rules","Home"):
+            self.assertIn(word,labels)
+        self.cb("m:member:8")
+        self.assertIn("User ID: `8`",self.edits()[-1]["text"])
+        self.cb("m:rankm:8")
+        self.assertIn("Rank:",self.edits()[-1]["text"])
+        self.calls.clear()
+        self.cb("m:act:ban:8")  # pehle confirm, ban abhi nahi
+        self.assertIn("Confirm",self.edits()[-1]["text"])
+        self.assertNotIn("banChatMember",[m for m,_ in self.calls])
+        self.cb("m:actok:ban:8")
+        self.assertIn("banChatMember",[m for m,_ in self.calls])
+        self.calls.clear()
+        self.cb("m:actok:mute:8",uid=99)  # non-admin action blocked
+        self.assertNotIn("restrictChatMember",[m for m,_ in self.calls])
+    def test_notes_buttons_and_aliases_menu_limit(self):
+        main.handle(self.msg("/save faq Legal sites dekho"),self.c)
+        self.cb("m:notes")
+        datas=[b.get("callback_data") for r in self.edits()[-1]["reply_markup"]["inline_keyboard"] for b in r]
+        self.assertIn("m:note:faq",datas)
+        self.cb("m:note:faq")
+        self.assertIn("Legal sites",self.edits()[-1]["text"])
+        main.handle(self.msg("/ping",uid=8,mid=11),self.c)
+        self.assertIn("Pong",self.sent()[-1]["text"])
+        main.handle(self.msg("/menu",uid=8,mid=12),self.c)
+        self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
+        self.assertLessEqual(len(main.COMMANDS),100)  # Telegram menu limit
+        self.assertEqual(len(main.COMMANDS),95)  # aliases menu mein nahi badhe
+    def test_pm_connect_panel_buttons(self):
+        main.set_connection(self.c,7,-5)
+        self.cb("m:tog:antilink",chat_id=99,chat_type="private")
+        self.assertEqual(main.get_setting(self.c,-5,"antilink"),"off")  # group par laga
+        self.assertIn("Settings",self.edits()[-1]["text"])  # PM message hi edit
