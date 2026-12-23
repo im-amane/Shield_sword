@@ -104,7 +104,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         for c, d in main.COMMANDS:
             self.assertRegex(c, r"^[a-z0-9_]{1,32}$"); self.assertTrue(1 <= len(d) <= 256)
-            self.assertIn("/" + c, main.HELP)
+            self.assertIn("/" + c, main.commands_text())
         for needed in ("start","help","about","info","photo","profile","rules","report","panel"):
             self.assertIn(needed, names)
     def test_register_bot_profile(self):
@@ -123,7 +123,7 @@ class CommandsProfilePhoto(unittest.TestCase):
             photos.append((chat_id, bool(photo), caption, kw)), {"ok": True})[1]
         main.handle(self.msg("/help"), c)
         sent = [kw for m, kw in self.calls if m == "sendMessage"]
-        self.assertIn("/photo", sent[-1]["text"])
+        self.assertLess(len(sent[-1]["text"]), 200)  # short menu, wall nahi
         self.assertEqual(sent[-1]["reply_parameters"]["message_id"], 10)
         self.assertIn("inline_keyboard", sent[-1]["reply_markup"])
         main.handle(self.msg("/about", mid=11), c)
@@ -132,7 +132,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         main.handle(self.msg("/xyzabc", mid=12), c)
         sent = [kw for m, kw in self.calls if m == "sendMessage"]
         self.assertIn("Unknown command /xyzabc", sent[-1]["text"])
-        self.assertIn("/help", sent[-1]["text"])
+        self.assertEqual(sent[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "m:home")
         main.handle(self.msg("/hlep", mid=13), c)  # typo -> suggestion
         sent = [kw for m, kw in self.calls if m == "sendMessage"]
         self.assertIn("/help", sent[-1]["text"])
@@ -173,8 +173,8 @@ class CommandsProfilePhoto(unittest.TestCase):
                               "message": {"message_id": 30, "chat": {"id": 99, "type": "private"}}}, c)
         methods = [m for m, _ in self.calls]
         self.assertIn("answerCallbackQuery", methods)
-        sent = [kw for m, kw in self.calls if m == "sendMessage"]
-        self.assertIn("Ani World Rules", sent[-1]["text"])
+        edits = [kw for m, kw in self.calls if m == "editMessageText"]
+        self.assertIn("Ani World Rules", edits[-1]["text"])  # same message edit
 
 class Multifunctional(unittest.TestCase):
     def setUp(self):
@@ -265,7 +265,8 @@ class Multifunctional(unittest.TestCase):
         main.sweep_reminders(c,now=9999999999)
         self.assertIn("due wala",self.sent()[-1]["text"])
     def test_neat_clean_help_settings(self):
-        self.assertIn("Command Menu",main.HELP)
+        self.assertIn("Sentinel",main.HELP)
+        self.assertIn("/save",main.commands_text())
         for needed in ("save","filter","lock","tban","tmute","setrules","setwelcome",
                        "setgoodbye","poll","giveaway","remind"):
             self.assertIn(needed,main.COMMAND_NAMES)
@@ -273,3 +274,88 @@ class Multifunctional(unittest.TestCase):
         main.handle(self.msg("/settings"),c)
         self.assertIn("Sentinel Settings",self.sent()[-1]["text"])
         self.assertIn("Locks:",self.sent()[-1]["text"])
+
+class ShortMenuProtection(unittest.TestCase):
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        self.orig_user=main.BOT_USERNAME
+        main.OWNER_ID=7; main.BOT_USERNAME="sentinel_bot"
+        main.api=lambda method,**kw:(self.calls.append((method,kw)),
+            {"ok":True,"result":{"username":"sentinel_bot","status":"administrator"}})[1]
+    def tearDown(self):
+        main.api=self.orig_api; main.OWNER_ID=self.orig_owner
+        main.BOT_USERNAME=self.orig_user; main._REPLY_CTX.clear()
+        main.pending_captcha.clear()
+    def cb(self,data,uid=7,photo=False):
+        m={"message_id":50,"chat":{"id":-5,"type":"supergroup"}}
+        if photo: m["photo"]=[{"file_id":"x"}]
+        main.handle_callback({"id":"cb","data":data,
+            "from":{"id":uid,"first_name":"Amane"},"message":m},self.c)
+    def edits(self):
+        return [kw for m,kw in self.calls if m in ("editMessageText","editMessageCaption")]
+    def test_main_menu_8_buttons_add_group(self):
+        rows=main.main_keyboard()["inline_keyboard"]
+        self.assertEqual([len(r) for r in rows[:4]],[2,2,2,2])  # 8 button, 2 per row
+        flat=[b for r in rows for b in r]
+        self.assertEqual(len([b for b in flat if "callback_data" in b]),8)
+        add=[b for b in flat if b["text"].startswith("➕")]
+        self.assertEqual(add[0]["url"],"https://t.me/sentinel_bot?startgroup=true")
+        self.assertLess(len(main.main_menu_text()),200)
+    def test_submenu_edits_same_message_back_home(self):
+        self.c=main.db()
+        self.cb("m:rules")
+        self.assertIn("Ani World Rules",self.edits()[-1]["text"])
+        kb=self.edits()[-1]["reply_markup"]["inline_keyboard"]
+        self.assertEqual(kb[-1][0]["callback_data"],"m:home")  # back home
+        self.assertFalse([kw for m,kw in self.calls if m=="sendMessage"])  # naya msg nahi
+        self.cb("m:home")
+        self.assertIn("Button dabao",self.edits()[-1]["text"])
+        self.cb("m:about",photo=True)  # photo message = caption edit
+        self.assertIn("Sentinel",self.edits()[-1]["caption"])
+        self.cb("m:protection")
+        self.assertIn("Captcha",self.edits()[-1]["text"])
+        self.assertIn("Global ban",self.edits()[-1]["text"])
+    def test_admin_submenu_toggles(self):
+        self.c=main.db()
+        self.cb("m:admin")
+        self.assertIn("Admin",self.edits()[-1]["text"])
+        self.cb("m:settings")
+        self.assertIn("Settings",self.edits()[-1]["text"])
+        self.cb("m:tog:antilink")
+        self.assertEqual(main.get_setting(self.c,-5,"antilink"),"off")
+        self.assertIn("Settings",self.edits()[-1]["text"])  # wahi page refresh
+        self.cb("m:raid:on")
+        self.assertTrue(main.raid_guard.in_raid(-5))
+        main.raid_guard.set_raid(-5,False)
+        # non-admin ko admin page nahi
+        main.api=lambda method,**kw:(self.calls.append((method,kw)),
+            {"ok":True,"result":{"status":"member"}})[1]
+        self.cb("m:admin",uid=99)
+        self.assertIn("sirf admin",self.edits()[-1]["text"])
+    def test_verify_button(self):
+        self.c=main.db()
+        main.pending_captcha[(-5,8)]=(5,9999999999)
+        self.cb("m:verify:8",uid=9)  # dusra dabaye to nahi
+        self.assertIn((-5,8),main.pending_captcha)
+        self.cb("m:verify:8",uid=8)
+        self.assertNotIn((-5,8),main.pending_captcha)
+        self.assertIn("Verified",self.edits()[-1]["text"])
+    def test_gban_night_slow_allowlist_clean(self):
+        c=self.c=main.db()
+        main.add_gban(c,42,"spam"); self.assertTrue(main.is_gbanned(c,42))
+        main.remove_gban(c,42); self.assertFalse(main.is_gbanned(c,42))
+        # IST 23-7: UTC 18:00 = IST 23:30 night, UTC 06:00 = IST 11:30 din
+        import calendar
+        night_ts=calendar.timegm((2026,12,23,18,0,0))
+        day_ts=calendar.timegm((2026,12,23,6,0,0))
+        self.assertTrue(main.night_active("23-7",now=night_ts))
+        self.assertFalse(main.night_active("23-7",now=day_ts))
+        sg=main.SlowGuard()
+        self.assertFalse(sg.check(-5,8,10,now=100))
+        self.assertTrue(sg.check(-5,8,10,now=105))
+        self.assertFalse(sg.check(-5,8,10,now=111))
+        self.assertEqual(main.allow_domain(c,-5,"https://www.youtube.com/x"),"youtube.com")
+        self.assertTrue(main.links_all_allowed("dekho https://youtube.com/watch",main.allowed_domains(c,-5)))
+        self.assertFalse(main.links_all_allowed("dekho https://evil.com",main.allowed_domains(c,-5)))
+        for needed in ("gban","night","slow","clean","allow"):
+            self.assertIn(needed,main.COMMAND_NAMES)

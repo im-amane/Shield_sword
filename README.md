@@ -62,3 +62,20 @@ Inspired by classic group-manager feature sets (Rose-style), original implementa
 - **Poll**: admin `/poll Sawal? | A | B` (Telegram native poll)
 - **Giveaway**: admin `/giveaway 60 prize`, `/join id` ya Join button, time khatam par auto-draw, admin `/draw id`
 - **Reminders**: `/remind 10m text`, `/reminders` — time par bot yaad dilata hai
+
+## Short inline menu + protection update
+Sab mix band: `/start`/`/help` par short main menu — 8 inline button (2 per row:
+Rules/Profile, Top XP/Anime, Notes/Reminder, Admin/About) + **➕ Add me to your group**
+button (`t.me/<bot>?startgroup=true`). Submenu wahi message edit karta hai
+(`editMessageText`/`editMessageCaption`), har page par **🏠 Home** back button,
+ek page = ek topic, short text. Admin submenu: Settings (tap = on/off toggle),
+Locks, Members, Logs, Raid Mode. About → 🛡️ Protection page (setup steps ke saath).
+`/commands` = compact naam-only list.
+
+Protection features (Rose/Shieldy/Combot-style research, original code):
+- **Button captcha**: welcome par "✅ Main human hoon" button (sirf naya member daba sakta hai) ya math jawab
+- **Global ban list**: owner `/gban` (reply), `/ungban`, `/gbans` — gbanned user join par hi har group mein block
+- **Night mode**: admin `/night 23-7` (IST) / `/night off` — raat ko non-admin message delete
+- **Slow mode**: admin `/slow 10` / `/slow off` — jaldi message delete, strike nahi
+- **Clean service**: admin `/clean on` — join/leave service message auto-delete
+- **Link allowlist**: admin `/allow youtube.com`, `/unallow`, `/allowlist` — allowed domain anti-link se exempt
