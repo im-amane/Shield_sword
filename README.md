@@ -66,11 +66,8 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 - Groups: [We Are Sword](https://t.me/weare_sword) ·
   [You Know Support](https://t.me/you_know_support) ·
   [Ask and Listen](https://t.me/ask_and_listen)
-- **🏠 Community** page par sab 6 ke real link buttons + **🎮 Entertainment**
-  page (Peak Adventure game bot + music bot code/checklist; music live ke
-  liye assistant account/session host env mein chahiye, deploy owner ke
-  kehne par hi).
-- **🛡️ Secure All** (`/secure` ya Admin Panel button): ek tap mein
+- **🏠 Community** page par sab 6 ke real link buttons.
+- **🛡️ Secure All** (`/secure` ya Group Admin button): ek tap mein
   anti-link/captcha/welcome/clean/night 23-7 IST/slow 5s/copyright+media
   guard/force-subscribe (@AniWorldUpdates)/post protection ON + locks
   (links, forwards, inline, contacts, polls, location). Bot group mein admin
@@ -96,8 +93,8 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   poori aati hain. Banner pehli baar upload hokar Telegram file_id cache se
   chalta hai, isliye har reply slow nahi hota. `/start`/`/help`
   par screenshot wala Sentinel look (SECURITY SYSTEMS tree) + button:
-  🏠 Community | 📚 Help Center, 👑 Owner @im_amane (https://t.me/im_amane khulta hai) | 🛡️ About Sentinel,
-  **➕ Add Sentinel to Group**, ✖ Cancel (menu band). Submenu wahi message edit karta
+  🏠 Community | 📚 Help Center, 👑 Owner (https://t.me/im_amane khulta hai) | 🛡️ About Sentinel,
+  **➕ Add Sentinel to Group**, ✖ Cancel (menu band). Har page par ⬅️ Back + ✖ Cancel button. Submenu wahi message edit karta
   hai, har page par back + **🏠 Home**. **🛡️ Admin Panel**: Manage, Security,
   Settings (copyright/fsub/protect/media-guard समेत saare toggles), Locks,
   Channel, © Copyright — sab button se on/off. PM `/connect` ke baad panel

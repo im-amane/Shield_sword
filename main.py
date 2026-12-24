@@ -1095,7 +1095,7 @@ def main_keyboard():
            if add_to_group_url() else _btn("➕ Add Sentinel to Group", "m:addgroup"))
     return _kb([
         [_btn("🏠 Community", "m:community"), _btn("📚 Help Center", "m:helpcenter")],
-        [{"text": f"👑 Owner @{OWNER_USERNAME}", "url": OWNER_URL},
+        [{"text": "👑 Owner", "url": OWNER_URL},
          _btn("🛡️ About Sentinel", "m:about")],
         [add],
         [_btn("✖ Cancel", "m:cancel")],
@@ -1103,7 +1103,7 @@ def main_keyboard():
 def help_keyboard():  # purana naam, ab main menu hi hai
     return main_keyboard()
 def back_keyboard(back=None):
-    row = ([_btn("⬅️ Admin", "m:admin")] if back == "admin" else []) + HOME_ROW
+    row = ([_btn("⬅️ Group Admin", "m:admin")] if back == "admin" else []) + HOME_ROW
     return _kb([row])
 def main_menu_text():
     """Screenshot wala /start look (HTML bold/italic, parse_mode send/edit mein)."""
@@ -1139,14 +1139,14 @@ def _slow_secs(conn, chat_id):
     try: return int(get_setting(conn, chat_id, "slow", "0") or 0)
     except ValueError: return 0
 def _back_admin():
-    return [_btn("⬅️ Admin", "m:admin")] + HOME_ROW
+    return [_btn("⬅️ Group Admin", "m:admin")] + HOME_ROW
 def admin_keyboard():
     return _kb([
         [_btn("🛡️ Secure All (1 tap)", "m:secure")],
         [_btn("🧭 Manage", "m:manage"), _btn("🛡️ Security", "m:security")],
         [_btn("⚙️ Settings", "m:settings"), _btn("🔒 Locks", "m:locks")],
-        [_btn("👥 Members", "m:members"), _btn("📜 Logs", "m:logs")],
-        [_btn("🚨 Raid Mode", "m:raid"), _btn("📋 Commands", "m:commands")],
+        [_btn("📜 Logs", "m:logs"), _btn("🚨 Raid Mode", "m:raid")],
+        [_btn("📋 Commands", "m:commands")],
         [_btn("📢 Channel", "m:channel"), _btn("© Copyright", "m:copyright")],
         HOME_ROW])
 def settings_keyboard(conn, chat_id):
@@ -1193,8 +1193,8 @@ def locks_keyboard(conn, chat_id):
     return _kb(rows)
 def manage_keyboard():
     return _kb([
-        [_btn("👥 Members", "m:members"), _btn("📜 Logs", "m:logs")],
-        [_btn("📝 Notes", "m:notes"), _btn("🔎 Filters", "m:filters")],
+        [_btn("📜 Logs", "m:logs"), _btn("📝 Notes", "m:notes")],
+        [_btn("🔎 Filters", "m:filters")],
         [_btn("✅ Approved", "m:approved"), _btn("🚫 Blocklist", "m:blocklist")],
         [_btn("🚫 Disabled cmds", "m:disabled"), _btn("✅ Allowlist", "m:allowlist")],
         [_btn("🌐 Federation", "m:fed"), _btn("⚙️ Settings", "m:settings")],
@@ -1215,18 +1215,17 @@ def member_keyboard(target_id, is_admin_user=False, chat_id=None):
                   _btn("👢 Kick", f"m:act:kick:{target_id}{suffix}")]]
     rows.append(HOME_ROW)
     return _kb(rows)
-def menu_page(page, conn, chat_id, user, is_admin_user=False):
+def _menu_page(page, conn, chat_id, user, is_admin_user=False):
     """(short text, keyboard) for one menu page. Ek page = ek topic, mix nahi."""
     uid = (user or {}).get("id")
     if page in ADMIN_PAGES and not is_admin_user:
-        return "🛡️ Ye sirf admin ke liye hai.", back_keyboard()
+        return "🛡️ Ye sirf is group ke Telegram admin (ya bot owner) ke liye hai.", back_keyboard()
     if page == "cancel":
         return "✖ Cancelled.", _kb([])
     if page == "community":
         rows=[[ {"text":t,"url":u} for t,u in ANI_CHANNELS[i:i+2]] for i in (0,2)]
         rows+=[[ {"text":t,"url":u} for t,u in ANI_GROUPS[i:i+2]] for i in (0,2)]
-        rows.append([_btn("🎮 Entertainment Bots","m:entertainment"),
-                     _btn("📜 Rules","m:rules")])
+        rows.append([_btn("📜 Rules","m:rules")])
         rows.append([_btn("👤 Member","m:member"),_btn("📝 Notes","m:notes")])
         if is_admin_user:
             rows.append([_btn("🛡️ Secure All (1 tap)","m:secure")])
@@ -1271,8 +1270,8 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             "Channel ke liye bot ko channel admin banao, phir /setchannel.",
             "Saare commands aur protection details neeche hain."]), _kb([
             [_btn("📋 Commands", "m:commands"), _btn("🛡️ Protection", "m:protection")],
-            [_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")],
-            [_btn("🛡️ Admin Panel", "m:admin"), _btn("🎮 Entertainment", "m:entertainment")],
+            ] + ([[_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")],
+                  [_btn("🛡️ Group Admin", "m:admin")]] if is_admin_user else []) + [
             [_btn("🏠 Community", "m:community"), _btn("📜 Rules", "m:rules")],
             HOME_ROW])
     if page == "owner" or page.startswith("owner"):
@@ -1293,7 +1292,7 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
                  _btn("📜 Audit Logs", "m:ownerlogs")],
                 [_btn("⛔ Global Bans", "m:ownergbans"),
                  _btn("👑 Owner Commands", "m:ownercmds")],
-                [_btn("🛡️ Admin Panel", "m:admin"), _btn("📋 Commands", "m:commands")],
+                [_btn("🛡️ Group Admin", "m:admin"), _btn("📋 Commands", "m:commands")],
                 HOME_ROW])
         if page == "ownerchats":
             chats = known_chats(conn)
@@ -1386,9 +1385,9 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("⬅️ Manage", "m:manage")] + HOME_ROW if is_admin_user else HOME_ROW])
     if page == "about":
         return about_text(), _kb([
-            [_btn("🛡️ Protection", "m:protection"), _btn("© Copyright", "m:copyright")],
-            [_btn("📢 Channel", "m:channel"), _btn("📋 Commands", "m:commands")],
-            HOME_ROW])
+            [_btn("🛡️ Protection", "m:protection"), _btn("📋 Commands", "m:commands")],
+            ] + ([[_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")]]
+                 if is_admin_user else []) + [HOME_ROW])
     if page == "protection":
         return card("🛡️ Protection", [
             "✅ Captcha — button ya math, fail = kick",
@@ -1403,16 +1402,17 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             "",
             "Setup: Add button dabao, phir admin rights do",
             "(Delete, Restrict, Ban). Bas, guard shuru."]), _kb([
-            [_btn("🛡️ Admin Panel", "m:admin"), _btn("📋 Commands", "m:commands")],
-            HOME_ROW])
+            ] + ([[_btn("🛡️ Group Admin", "m:admin")]] if is_admin_user else []) + [
+            [_btn("📋 Commands", "m:commands")], HOME_ROW])
     if page == "commands":
-        return commands_text(is_owner=bool(OWNER_ID and uid == OWNER_ID)), _kb([
-            [_btn("🛡️ Admin", "m:admin"), _btn("🛡️ Protection", "m:protection")],
-            HOME_ROW])
+        return commands_text(is_owner=bool(OWNER_ID and uid == OWNER_ID)), _kb(
+            ([[_btn("🛡️ Group Admin", "m:admin")]] if is_admin_user else []) + [
+            [_btn("🛡️ Protection", "m:protection")], HOME_ROW])
     if page == "admin":
-        return card("🛡️ Admin Panel", ["Manage ya Security — button dabao 👇"]), admin_keyboard()
+        return card("🛡️ Group Admin Panel", ["Ye page is group ke Telegram admin (ya bot owner) ke liye hai.",
+            "Manage ya Security — button dabao 👇"]), admin_keyboard()
     if page == "manage":
-        return card("🧭 Manage", ["Members, notes, filters, lists — sab button se."]), manage_keyboard()
+        return card("🧭 Manage", ["Notes, filters, lists — sab button se."]), manage_keyboard()
     if page == "security":
         return card("🛡️ Security Automation", [
             "Button dabao = on/off, wahi message refresh hoga.",
@@ -1537,6 +1537,35 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("🔒 Locks", "m:locks"), _btn("📢 Channel", "m:channel")],
             _back_admin()])
     return main_menu_text(), main_keyboard()  # home / unknown page
+PAGE_PARENT = {"community": "home", "helpcenter": "home", "about": "home",
+    "owner": "home", "entertainment": "community", "member": "community",
+    "profile": "community", "rules": "helpcenter", "commands": "helpcenter",
+    "protection": "helpcenter", "admin": "home", "addgroup": "home",
+    "secure": "admin", "manage": "admin", "security": "admin",
+    "settings": "admin", "locks": "admin", "members": "admin",
+    "logs": "admin", "raid": "admin", "channel": "admin",
+    "copyright": "admin", "scheduled": "channel", "notes": "manage",
+    "filters": "manage", "approved": "manage", "blocklist": "manage",
+    "disabled": "manage", "allowlist": "manage", "fed": "manage"}
+def menu_page(page, conn, chat_id, user, is_admin_user=False):
+    """Har page ke neeche Back (pichla page) + Cancel (menu band) button."""
+    text, kb = _menu_page(page, conn, chat_id, user, is_admin_user)
+    if page == "cancel":
+        return text, kb
+    rows = [list(r) for r in kb.get("inline_keyboard", [])]
+    labels = [b.get("text", "") for r in rows for b in r]
+    if any("Cancel" in t for t in labels):
+        return text, kb
+    base = page.split(":")[0]
+    parent = "owner" if base.startswith("owner") and base != "owner" else PAGE_PARENT.get(base, "home")
+    if parent in ADMIN_PAGES and not is_admin_user:
+        parent = "home"
+    nav = []
+    if not any(t.startswith("⬅️") for t in labels):
+        nav.append(_btn("⬅️ Back", f"m:{parent}"))
+    nav.append(_btn("✖ Cancel", "m:cancel"))
+    rows.append(nav)
+    return text, _kb(rows)
 def register_bot_profile(api_func=None):
     """Set bot name/about/description + command menu in Telegram (startup par)."""
     global BOT_USERNAME
@@ -1826,7 +1855,7 @@ def _handle(msg, conn, edited=False):
         send(chat_id, card("🛡️ Admins",
              [f"• {a.get('first_name','shinobi')}" + (f" @{a['username']}" if a.get("username") else "")
               for a in admins] or ["Admin list nahi mili (group mein try karo)."]),
-             reply_markup=_kb([[_btn("🛡️ Admin Panel", "m:admin")] + HOME_ROW]))
+             reply_markup=_kb([[_btn("🛡️ Group Admin", "m:admin")] + HOME_ROW]))
     elif cmd == "/report":
         if not target:
             send(chat_id, "Report ke liye us message par reply karke /report likho.")

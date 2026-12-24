@@ -299,7 +299,7 @@ class ShortMenuProtection(unittest.TestCase):
         rows=main.main_keyboard()["inline_keyboard"]
         self.assertEqual([[b["text"] for b in r] for r in rows],[
             ["🏠 Community","📚 Help Center"],
-            ["👑 Owner @im_amane","🛡️ About Sentinel"],
+            ["👑 Owner","🛡️ About Sentinel"],
             ["➕ Add Sentinel to Group"],["✖ Cancel"]])
         self.assertEqual(rows[2][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
         self.assertEqual(rows[3][0]["callback_data"],"m:cancel")
@@ -329,7 +329,7 @@ class ShortMenuProtection(unittest.TestCase):
         self.cb("m:rules")
         self.assertIn("Ani World Rules",self.edits()[-1]["text"])
         kb=self.edits()[-1]["reply_markup"]["inline_keyboard"]
-        self.assertEqual(kb[-1][0]["callback_data"],"m:home")  # back home
+        self.assertEqual([b["callback_data"] for b in kb[-1]],["m:helpcenter","m:cancel"])  # Back + Cancel
         self.assertFalse([kw for m,kw in self.calls if m=="sendMessage"])  # naya msg nahi
         self.cb("m:home")
         self.assertIn("Choose a section below",self.edits()[-1]["text"])
@@ -355,7 +355,7 @@ class ShortMenuProtection(unittest.TestCase):
         main.api=lambda method,**kw:(self.calls.append((method,kw)),
             {"ok":True,"result":{"status":"member"}})[1]
         self.cb("m:admin",uid=99)
-        self.assertIn("sirf admin",self.edits()[-1]["text"])
+        self.assertIn("Telegram admin",self.edits()[-1]["text"])
     def test_verify_button(self):
         self.c=main.db()
         main.pending_captcha[(-5,8)]=(5,9999999999)
@@ -676,15 +676,15 @@ class InlineCleanPanels(unittest.TestCase):
     def test_admin_manage_panel_and_non_admin_blocked(self):
         self.cb("m:admin")
         labels=" ".join(self.btn_texts(self.edits()[-1]["reply_markup"]))
-        for word in ("Manage","Security","Settings","Locks","Members","Logs","Raid"):
+        for word in ("Manage","Security","Settings","Locks","Logs","Raid"):
             self.assertIn(word,labels)
         self.cb("m:manage")
         labels=" ".join(self.btn_texts(self.edits()[-1]["reply_markup"]))
-        for word in ("Members","Logs","Notes","Filters","Approved","Blocklist","Disabled","Allowlist","Federation"):
+        for word in ("Logs","Notes","Filters","Approved","Blocklist","Disabled","Allowlist","Federation"):
             self.assertIn(word,labels)
         for page in ("m:security","m:manage","m:settings"):
             self.cb(page,uid=99)
-            self.assertIn("sirf admin",self.edits()[-1]["text"])
+            self.assertIn("Telegram admin",self.edits()[-1]["text"])
         self.cb("m:lock:photo",uid=99)  # non-admin toggle nahi kar sakta
         self.assertEqual(main.locked_types(self.c,-5),[])
         self.cb("m:slow",uid=99)
@@ -846,7 +846,7 @@ class ChannelCopyright(unittest.TestCase):
         self.assertEqual(main.get_setting(self.c,-5,"copyright"),"off")
         self.assertIn("Copyright Protection",self.edits()[-1]["text"])  # wahi page
         self.cb("m:channel",uid=99)
-        self.assertIn("sirf admin",self.edits()[-1]["text"])
+        self.assertIn("Telegram admin",self.edits()[-1]["text"])
     def test_main_menu_and_settings_scope(self):
         labels=[b["text"] for r in main.main_keyboard()["inline_keyboard"] for b in r]
         joined=" ".join(labels)
@@ -1162,3 +1162,19 @@ class MaxProtection(unittest.TestCase):
         self.assertEqual(owner.get("url"),"https://t.me/im_amane")
         text,kb=main.menu_page("owner",self.c,-5,{"id":7},is_admin_user=True)
         self.assertIn("@im_amane",text)
+    def test_no_entertainment_members_buttons_back_cancel_everywhere(self):
+        for page,adm in (("community",False),("helpcenter",False),("helpcenter",True),
+                         ("admin",True),("manage",True),("about",False),
+                         ("settings",True),("owner",True),("rules",False)):
+            text,kb=main.menu_page(page,self.c,-5,{"id":7},is_admin_user=adm)
+            labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
+            self.assertFalse(any("Entertainment" in t for t in labels),page)
+            self.assertFalse(any(t=="👥 Members" for t in labels),page)
+            self.assertTrue(any("Cancel" in t for t in labels),page)
+            self.assertTrue(any(t.startswith("⬅️") for t in labels),page)
+        # normal user ko admin page nahi khulta, label saaf hai
+        text,kb=main.menu_page("admin",self.c,-5,{"id":99},is_admin_user=False)
+        self.assertIn("Telegram admin (ya bot owner)",text)
+        text,kb=main.menu_page("helpcenter",self.c,-5,{"id":99},is_admin_user=False)
+        labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
+        self.assertFalse(any("Group Admin" in t for t in labels))
