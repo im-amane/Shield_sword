@@ -779,7 +779,7 @@ def _dest(chat_id):
 def as_card(text):
     """Clean look: multi-line reply = short card (pehli line title), 1 line = short hi hai."""
     text = (text or "").strip()
-    if not text or "─" in text:
+    if not text or "─" in text or text.startswith("<b>"):
         return text
     lines = [l for l in text.splitlines()]
     return card(lines[0], lines[1:]) if len(lines) > 1 else text
@@ -851,6 +851,10 @@ def _caption_overflow(text):
         return text, None
     title = next((l for l in text.splitlines() if l.strip()), "🛡️ Sentinel")
     return card(title[:120], ["📄 Poori details neeche wale message mein 👇"]), text
+def _html_kw(text):
+    """Sirf apne professional HTML templates (start/about/help) parse karo."""
+    t=(text or "").lstrip()
+    return {"parse_mode":"HTML"} if t.startswith(("<b>🛡️","<b>📚")) else {}
 def send(chat_id, text, **kw):
     """Har bot reply banner picture + clean card + buttons ke saath.
     banner=False sirf internal; banner="security" category force karta hai."""
@@ -858,8 +862,7 @@ def send(chat_id, text, **kw):
     banner = kw.pop("banner", True)
     if not _clean_kw(kw):
         text = as_card(text)
-    if text == main_menu_text():  # screenshot look: bold/italic HTML
-        kw.setdefault("parse_mode", "HTML")
+    for k,v in _html_kw(text).items(): kw.setdefault(k,v)
     kw = _reply_kw(chat_id, kw)  # threaded reply banner par bhi
     if banner is not False:
         cat = banner_category(text, banner if isinstance(banner, str) else None)
@@ -984,11 +987,17 @@ BOT_DESCRIPTION = ("🛡️ Sentinel — Ani World\'s automated guardian.\n\n"
     "Welcome + captcha, raid/anti-spam guard, moderation, channel posts + scheduling, "
     "force-subscribe, admin logs aur automatic backups.\n\n"
     "Members ke liye: /rules, /member, /report, /dmca. Poori command list ke liye /help bhejo.")
-ABOUT = ("🛡️ Sentinel🛡️剣 — Ani World ka guardian\n"
-    "──────────────────\n"
-    "Channel + group management, copyright-free protection,\n"
-    "security aur automation — bas yehi 4 kaam.\n\n"
-    "Neeche button dabao, sab short mein milega.")
+ABOUT = ("<b>🛡️ About Sentinel · Ani World 剣</b>\n"
+    "<i>Autonomous Community Security &amp; Management</i>\n\n"
+    "Main Ani World ke channels aur groups ko chup-chaap surakshit "
+    "aur vyavasthit rakhta hoon — bina dusre admin ke.\n\n"
+    "<blockquote>⚡ <b>What I Do</b>\n"
+    "🛡️ <b>Security</b> — captcha, anti-spam, raid guard\n"
+    "🧭 <b>Management</b> — welcome, rules, notes, scheduled posts\n"
+    "© <b>Copyright</b> — piracy guard, DMCA, media guard\n"
+    "🤖 <b>Automation</b> — night/slow mode, cleanup, daily owner report</blockquote>\n\n"
+    "👑 Owner: @OWNER_USERNAME@\n"
+    "<i>Protection with control. Moderation with context.</i>")
 # (command, description) - registered with setMyCommands, shown in Telegram command menu
 COMMANDS = [
     ("start", "Menu kholo"),
@@ -1118,7 +1127,7 @@ def owner_commands_text():
     return card("👑 Owner Commands (alag)", _cmd_lines(OWNER_CMDS) +
                 ["", "Ye commands sirf bot owner ke liye hain."])
 def about_text():
-    return ABOUT + (f"\nMain group: {MAIN_GROUP_URL}" if MAIN_GROUP_URL else "")
+    return ABOUT.replace("@OWNER_USERNAME@", "@"+OWNER_USERNAME)
 
 # ---------- short inline menu (main 8 button, submenu = same message edit) ----------
 def _btn(text, data):
@@ -1129,14 +1138,14 @@ HOME_ROW = [_btn("🏠 Home", "m:home")]
 def add_to_group_url():
     return f"https://t.me/{BOT_USERNAME}?startgroup=true" if BOT_USERNAME else ""
 def main_keyboard():
-    """Screenshot wala main menu: Community/Help, Owner/About, Add, Cancel."""
+    """Aoi-style layout: Add full-width upar, phir 2-2 buttons, Cancel neeche."""
     add = ({"text": "➕ Add Sentinel to Group", "url": add_to_group_url()}
            if add_to_group_url() else _btn("➕ Add Sentinel to Group", "m:addgroup"))
     return _kb([
-        [_btn("🏠 Community", "m:community"), _btn("📚 Help Center", "m:helpcenter")],
+        [add],
+        [_btn("🔗 Community Chain", "m:community"), _btn("📚 Help Center", "m:helpcenter")],
         [{"text": "👑 Owner", "url": OWNER_URL},
          _btn("🛡️ About Sentinel", "m:about")],
-        [add],
         [_btn("✖ Cancel", "m:cancel")],
     ])
 def help_keyboard():  # purana naam, ab main menu hi hai
@@ -1145,26 +1154,18 @@ def back_keyboard(back=None):
     row = ([_btn("⬅️ Group Admin", "m:admin")] if back == "admin" else []) + HOME_ROW
     return _kb([row])
 def main_menu_text():
-    """Screenshot wala /start look (HTML bold/italic, parse_mode send/edit mein)."""
+    """Short professional /start: banner + 2 line intro + Quick Start quote."""
     return (
         "<b>🛡️ Sentinel · Ani World 剣</b>\n"
-        "<i>Autonomous Community Security &amp; Management</i>\n\n"
-        "I am Sentinel, the security and management system built for Ani World "
-        "communities. I work quietly in the background to help keep groups and "
-        "channels safer.\n\n"
-        "╭─ <b>SECURITY SYSTEMS</b>\n"
-        "│ 🧩 New-member verification\n"
-        "│ 🚫 Anti-spam and link protection\n"
-        "│ 🧠 AI safety checks for text and captions\n"
-        "│ ⚔️ Raid and unusual-join monitoring\n"
-        "│ ⚖️ Moderation and security audit logs\n"
-        "│ 🔐 Owner reports and automatic backups\n"
-        "╰──────────────────\n\n"
-        "Ordinary photos, videos, GIFs, documents and other normal media are "
-        "not blanket-deleted. AI Guard checks text and captions; it does not "
-        "verify visual copyright ownership.\n\n"
-        "<i>Protection with control. Moderation with context.</i>\n\n"
-        "Choose a section below to explore Sentinel.")
+        "Welcome to Ani World! Main tumhare channel aur group ki "
+        "security + management khud sambhalta hoon.\n\n"
+        "<blockquote>⚡ <b>Quick Start</b>\n"
+        "• /secure — Ek tap mein full security ON\n"
+        "• /community — Community chain (Step 1-6)\n"
+        "• /rules — Group ke rules\n"
+        "• /help — Commands + setup</blockquote>\n\n"
+        "🍀 <i>Protection with control. Moderation with context.</i>\n"
+        "Neeche se ek section chuno 👇")
 HELP = main_menu_text()
 ADMIN_PAGES = {"admin", "manage", "security", "settings", "locks", "members", "secure",
                "logs", "raid", "approved", "blocklist", "disabled", "allowlist", "fed",
@@ -1279,7 +1280,7 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
                          {"text":"🎵 Music Group Mein Add",
                           "url":f"https://t.me/{MUSIC_BOT_USERNAME}?startgroup=true"}])
         rows.append([{"text":"🎵 Music Bot Code (ready)","url":MUSIC_REPO_URL}])
-        rows.append([_btn("🏠 Community","m:community")]+HOME_ROW)
+        rows.append([_btn("🔗 Community Chain","m:community")]+HOME_ROW)
         lines=["🎮 Game bot ready hai — button se kholo ya group mein add karo.",
           "🎵 Music bot code ready hai; live karne ke liye chahiye:",
           "1) alag assistant Telegram account + session (host env mein, chat/GitHub mein kabhi nahi)",
@@ -1300,15 +1301,18 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
             _back_admin()])
     if page == "helpcenter":
-        return card("📚 Help Center", [
-            "Setup: ➕ Add Sentinel to Group dabao, phir admin rights do",
-            "(Delete, Restrict, Ban). Bas, guard shuru.",
-            "Channel ke liye bot ko channel admin banao, phir /setchannel.",
-            "Saare commands aur protection details neeche hain."]), _kb([
+        return ("<b>📚 Help Center</b>\n"
+            "Setup sirf 1 minute ka hai 👇\n\n"
+            "<blockquote>⚡ <b>Quick Setup</b>\n"
+            "1️⃣ ➕ Add Sentinel to Group dabao\n"
+            "2️⃣ Admin rights do (Delete, Restrict, Ban)\n"
+            "3️⃣ /secure dabao — guard shuru ✅\n"
+            "📢 Channel ke liye bot ko channel admin banao, phir /setchannel</blockquote>\n\n"
+            "<i>Baaki sab automation khud sambhal lega.</i>"), _kb([
             [_btn("📋 Commands", "m:commands"), _btn("🛡️ Protection", "m:protection")],
             ] + ([[_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")],
                   [_btn("🛡️ Group Admin", "m:admin")]] if is_admin_user else []) + [
-            [_btn("🏠 Community", "m:community"), _btn("📜 Rules", "m:rules")],
+            [_btn("🔗 Community Chain", "m:community"), _btn("📜 Rules", "m:rules")],
             HOME_ROW])
     if page == "owner" or page.startswith("owner"):
         if not OWNER_ID or uid != OWNER_ID:
@@ -1421,23 +1425,22 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("⬅️ Manage", "m:manage")] + HOME_ROW if is_admin_user else HOME_ROW])
     if page == "about":
         return about_text(), _kb([
-            [_btn("🛡️ Protection", "m:protection"), _btn("📋 Commands", "m:commands")],
+            [_btn("🔗 Community Chain", "m:community"), _btn("📋 Commands", "m:commands")],
+            [_btn("🛡️ Protection", "m:protection"), _btn("📚 Help Center", "m:helpcenter")],
             ] + ([[_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")]]
                  if is_admin_user else []) + [HOME_ROW])
     if page == "protection":
-        return card("🛡️ Protection", [
-            "✅ Captcha — button ya math, fail = kick",
-            "🚨 Raid guard — zyada join = auto raid mode",
-            "🧹 Anti-spam — link/flood/duplicate, strike par mute/ban",
-            "🔒 Locks · 🌙 Night mode · 🐌 Slow mode",
-            "⛔ Global ban + federation ban — har linked group mein block",
-            "✅ Approved members guard se exempt · 🚫 Blocklist words",
-            "© Copyright guard — piracy/torrent links delete + strike",
-            "📢 Channel management — post, schedule, force-subscribe",
-            "📜 Admin log · 💾 Auto backup",
-            "",
-            "Setup: Add button dabao, phir admin rights do",
-            "(Delete, Restrict, Ban). Bas, guard shuru."]), _kb([
+        return ("<b>🛡️ Protection</b>\n"
+            "Har khatre par nazar, bina shor ke.\n\n"
+            "<blockquote>⚡ <b>Guard Systems</b>\n"
+            "✅ Captcha — naye member ki jaanch\n"
+            "🚨 Raid + anti-spam — link, flood, duplicate band\n"
+            "🔒 Locks · 🌙 Night mode · 🐌 Slow mode\n"
+            "⛔ Global ban + federation ban\n"
+            "© Copyright guard — piracy links delete + strike\n"
+            "📢 Channel — post, schedule, force-subscribe\n"
+            "📜 Audit log · 💾 Automatic backup</blockquote>\n\n"
+            "<i>Setup: bot add karo, admin rights do, /secure dabao.</i>"), _kb([
             ] + ([[_btn("🛡️ Group Admin", "m:admin")]] if is_admin_user else []) + [
             [_btn("📋 Commands", "m:commands")], HOME_ROW])
     if page == "commands":
@@ -1877,7 +1880,7 @@ def _handle(msg, conn, edited=False):
              reply_markup=back_keyboard())
     elif cmd in ("/about", "/info"):
         kb = menu_page("about", conn, chat_id, user)[1]
-        if not _ok(send_photo(chat_id, logo_photo(), about_text(), reply_markup=kb)):
+        if not _ok(send_photo(chat_id, logo_photo(), about_text(), reply_markup=kb, parse_mode="HTML")):
             send(chat_id, about_text(), reply_markup=kb)
     elif cmd == "/id":
         t = reply.get("from") or user
@@ -2561,8 +2564,8 @@ def edit_menu(msg, text, keyboard, category=None):
     """Submenu = wahi photo message edit: category banner swap + caption card.
     Media edit fail ho to caption edit, woh bhi fail to naya banner message."""
     chat_id=(msg.get("chat") or {}).get("id"); mid=msg.get("message_id")
-    text = as_card(text) if text != main_menu_text() else text
-    kw={"parse_mode":"HTML"} if text == main_menu_text() else {}
+    text = as_card(text)
+    kw=_html_kw(text)
     cat = banner_category(text, category)
     caption, overflow = _caption_overflow(text)
     if msg.get("photo"):
@@ -2729,7 +2732,7 @@ def handle_callback(cb, conn):
             lines=apply_secure_preset(conn,eff_chat,uid); toast="🛡️ Secure All ON"
             done(card("🛡️ Secure All ON Ho Gaya",lines),_kb([
                 [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
-                [_btn("🏠 Community","m:community")]+HOME_ROW])); return
+                [_btn("🔗 Community Chain","m:community")]+HOME_ROW])); return
         page="secure"
     elif page.startswith(("tog:","togch:","togcr:")):
         key=page.split(":",1)[1]
@@ -2801,7 +2804,7 @@ def handle_my_chat_member(upd, conn):
         send(chat_id,card("🛡️ Sentinel Active — Secure All ON",lines),
              reply=False,reply_markup=_kb([
                [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
-               [_btn("🏠 Community","m:community")]+HOME_ROW]))
+               [_btn("🔗 Community Chain","m:community")]+HOME_ROW]))
     elif chat.get("type")=="channel":
         record_audit(conn,chat_id,0,0,"channel-admin","Sentinel channel admin bana")
         if OWNER_ID:

@@ -132,7 +132,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         main.handle(self.msg("/help"), c)
         # professional look: banner picture + screenshot-style caption card
         self.assertTrue(photos and photos[-1][1])
-        self.assertIn("SECURITY SYSTEMS", photos[-1][2])
+        self.assertIn("Quick Start", photos[-1][2])
         self.assertEqual(photos[-1][3]["reply_parameters"]["message_id"], 10)
         self.assertIn("inline_keyboard", photos[-1][3]["reply_markup"])
         self.assertEqual(photos[-1][3]["_category"], "home")
@@ -151,7 +151,7 @@ class CommandsProfilePhoto(unittest.TestCase):
             photos.append((chat_id, photo, caption, kw)), {"ok": True})[1]
         main.handle(self.msg("/start"), c)  # upar banner, neeche screenshot look card
         self.assertTrue(photos and photos[-1][1])
-        self.assertIn("SECURITY SYSTEMS", photos[-1][2])
+        self.assertIn("Quick Start", photos[-1][2])
         self.assertEqual(photos[-1][3].get("parse_mode"),"HTML")
         self.assertEqual(photos[-1][3]["_category"],"home")
         # new member welcome banner + captcha
@@ -298,21 +298,32 @@ class ShortMenuProtection(unittest.TestCase):
     def test_main_menu_screenshot_look(self):
         rows=main.main_keyboard()["inline_keyboard"]
         self.assertEqual([[b["text"] for b in r] for r in rows],[
-            ["🏠 Community","📚 Help Center"],
+            ["➕ Add Sentinel to Group"],
+            ["🔗 Community Chain","📚 Help Center"],
             ["👑 Owner","🛡️ About Sentinel"],
-            ["➕ Add Sentinel to Group"],["✖ Cancel"]])
-        self.assertEqual(rows[2][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
+            ["✖ Cancel"]])
+        self.assertEqual(rows[0][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
         self.assertEqual(rows[3][0]["callback_data"],"m:cancel")
         text=main.main_menu_text()
         for needed in ("<b>🛡️ Sentinel · Ani World 剣</b>",
-            "<i>Autonomous Community Security &amp; Management</i>",
-            "SECURITY SYSTEMS","New-member verification",
-            "Anti-spam and link protection","AI safety checks for text and captions",
-            "Raid and unusual-join monitoring","Moderation and security audit logs",
-            "Owner reports and automatic backups","not blanket-deleted",
-            "<i>Protection with control. Moderation with context.</i>",
-            "Choose a section below to explore Sentinel."):
+            "<blockquote>⚡ <b>Quick Start</b>","/secure","/community","/rules","/help",
+            "</blockquote>",
+            "<i>Protection with control. Moderation with context.</i>"):
             self.assertIn(needed,text)
+    def test_about_professional_short(self):
+        text=main.about_text()
+        for needed in ("<b>🛡️ About Sentinel","<blockquote>⚡ <b>What I Do</b>",
+            "Security","Management","Copyright","Automation","@im_amane","</blockquote>"):
+            self.assertIn(needed,text)
+        self.assertLess(len(text),700)
+        self.assertLess(len(main.main_menu_text()),500)
+        c=main.db()
+        t,kb=main.menu_page("about",c,-5,{"id":7})
+        labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
+        self.assertIn("🔗 Community Chain",labels)
+        self.assertTrue(any("Back" in l for l in labels))
+        self.assertTrue(any("Cancel" in l for l in labels))
+        self.assertFalse(any("Entertainment" in l or l=="👥 Members" for l in labels))
     def test_community_help_owner_cancel_pages(self):
         self.c=main.db()
         self.cb("m:community"); self.assertIn("Community",self.edits()[-1]["text"])
@@ -332,7 +343,7 @@ class ShortMenuProtection(unittest.TestCase):
         self.assertEqual([b["callback_data"] for b in kb[-1]],["m:helpcenter","m:cancel"])  # Back + Cancel
         self.assertFalse([kw for m,kw in self.calls if m=="sendMessage"])  # naya msg nahi
         self.cb("m:home")
-        self.assertIn("Choose a section below",self.edits()[-1]["text"])
+        self.assertIn("Quick Start",self.edits()[-1]["text"])
         self.assertEqual(self.edits()[-1].get("parse_mode"),"HTML")
         self.cb("m:about",photo=True)  # photo message = caption edit
         self.assertIn("Sentinel",self.edits()[-1]["caption"])
