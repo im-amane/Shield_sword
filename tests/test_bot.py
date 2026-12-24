@@ -127,7 +127,7 @@ class CommandsProfilePhoto(unittest.TestCase):
             photos.append((chat_id, bool(photo), caption, kw)), {"ok": True})[1]
         main.handle(self.msg("/help"), c)
         sent = [kw for m, kw in self.calls if m == "sendMessage"]
-        self.assertLess(len(sent[-1]["text"]), 200)  # short menu, wall nahi
+        self.assertIn("SECURITY SYSTEMS", sent[-1]["text"])  # screenshot look
         self.assertEqual(sent[-1]["reply_parameters"]["message_id"], 10)
         self.assertIn("inline_keyboard", sent[-1]["reply_markup"])
         main.handle(self.msg("/about", mid=11), c)
@@ -144,9 +144,10 @@ class CommandsProfilePhoto(unittest.TestCase):
         c = main.db(); photos = []
         main.send_photo = lambda chat_id, photo, caption="", **kw: (
             photos.append((chat_id, photo, caption, kw)), {"ok": True})[1]
-        main.handle(self.msg("/start"), c)
-        self.assertTrue(isinstance(photos[-1][1], bytes) and len(photos[-1][1]) > 10000)  # banner
-        self.assertIn("Sentinel", photos[-1][2])
+        main.handle(self.msg("/start"), c)  # screenshot look = text menu, banner nahi
+        sent=[kw for m,kw in self.calls if m=="sendMessage"]
+        self.assertIn("SECURITY SYSTEMS", sent[-1]["text"])
+        self.assertEqual(sent[-1].get("parse_mode"),"HTML")
         # new member welcome banner + captcha
         main.handle({"message_id": 20, "chat": {"id": -5, "type": "supergroup"},
                      "from": {"id": 1, "first_name": "Admin"},
@@ -288,14 +289,35 @@ class ShortMenuProtection(unittest.TestCase):
             "from":{"id":uid,"first_name":"Amane"},"message":m},self.c)
     def edits(self):
         return [kw for m,kw in self.calls if m in ("editMessageText","editMessageCaption")]
-    def test_main_menu_8_buttons_add_group(self):
+    def test_main_menu_screenshot_look(self):
         rows=main.main_keyboard()["inline_keyboard"]
-        self.assertEqual([len(r) for r in rows[:4]],[2,2,2,2])  # 8 button, 2 per row
-        flat=[b for r in rows for b in r]
-        self.assertEqual(len([b for b in flat if "callback_data" in b]),8)
-        add=[b for b in flat if b["text"].startswith("➕")]
-        self.assertEqual(add[0]["url"],"https://t.me/sentinel_bot?startgroup=true")
-        self.assertLess(len(main.main_menu_text()),200)
+        self.assertEqual([[b["text"] for b in r] for r in rows],[
+            ["🏠 Community","📚 Help Center"],
+            ["👑 Owner","🛡️ About Sentinel"],
+            ["➕ Add Sentinel to Group"],["✖ Cancel"]])
+        self.assertEqual(rows[2][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
+        self.assertEqual(rows[3][0]["callback_data"],"m:cancel")
+        text=main.main_menu_text()
+        for needed in ("<b>🛡️ Sentinel · Ani World 剣</b>",
+            "<i>Autonomous Community Security &amp; Management</i>",
+            "SECURITY SYSTEMS","New-member verification",
+            "Anti-spam and link protection","AI safety checks for text and captions",
+            "Raid and unusual-join monitoring","Moderation and security audit logs",
+            "Owner reports and encrypted backups","not blanket-deleted",
+            "<i>Protection with control. Moderation with context.</i>",
+            "Choose a section below to explore Sentinel."):
+            self.assertIn(needed,text)
+    def test_community_help_owner_cancel_pages(self):
+        self.c=main.db()
+        self.cb("m:community"); self.assertIn("Community",self.edits()[-1]["text"])
+        self.cb("m:helpcenter"); self.assertIn("Help Center",self.edits()[-1]["text"])
+        self.cb("m:about"); self.assertIn("Sentinel",self.edits()[-1]["text"])
+        self.cb("m:owner")  # uid 7 = owner
+        self.assertIn("👑 Owner",self.edits()[-1]["text"])
+        self.cb("m:owner",uid=99)  # non-owner band
+        self.assertIn("sirf owner",self.edits()[-1]["text"])
+        self.calls.clear(); self.cb("m:cancel")
+        self.assertIn("deleteMessage",[m for m,_ in self.calls])
     def test_submenu_edits_same_message_back_home(self):
         self.c=main.db()
         self.cb("m:rules")
@@ -304,7 +326,8 @@ class ShortMenuProtection(unittest.TestCase):
         self.assertEqual(kb[-1][0]["callback_data"],"m:home")  # back home
         self.assertFalse([kw for m,kw in self.calls if m=="sendMessage"])  # naya msg nahi
         self.cb("m:home")
-        self.assertIn("Button dabao",self.edits()[-1]["text"])
+        self.assertIn("Choose a section below",self.edits()[-1]["text"])
+        self.assertEqual(self.edits()[-1].get("parse_mode"),"HTML")
         self.cb("m:about",photo=True)  # photo message = caption edit
         self.assertIn("Sentinel",self.edits()[-1]["caption"])
         self.cb("m:protection")
@@ -821,7 +844,8 @@ class ChannelCopyright(unittest.TestCase):
     def test_main_menu_and_settings_scope(self):
         labels=[b["text"] for r in main.main_keyboard()["inline_keyboard"] for b in r]
         joined=" ".join(labels)
-        for word in ("Rules","Member","Notes","Filters","Channel","Security","Admin","About"):
+        for word in ("Community","Help Center","Owner","About Sentinel",
+                     "Add Sentinel to Group","Cancel"):
             self.assertIn(word,joined)
         for gone in ("Top","Anime","Reminder"):
             self.assertNotIn(gone,joined)

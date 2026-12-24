@@ -60,8 +60,9 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   posts, auto backup (integrity-checked SQLite snapshot + rotation, owner
   `/backup` file DM mein), audit log + optional `ADMIN_LOG_CHAT_ID` channel.
 - **Clean inline look**: har reply short card + inline buttons. `/start`/`/help`
-  par 8 button (2 per row: Rules/Member, Notes/Filters, Channel/Security,
-  Admin/About) + **➕ Add me to your group**. Submenu wahi message edit karta
+  par screenshot wala Sentinel look (SECURITY SYSTEMS tree) + button:
+  🏠 Community | 📚 Help Center, 👑 Owner (sirf owner) | 🛡️ About Sentinel,
+  **➕ Add Sentinel to Group**, ✖ Cancel (menu band). Submenu wahi message edit karta
   hai, har page par back + **🏠 Home**. **🛡️ Admin Panel**: Manage, Security,
   Settings (copyright/fsub/protect/media-guard समेत saare toggles), Locks,
   Channel, © Copyright — sab button se on/off. PM `/connect` ke baad panel
@@ -195,7 +196,7 @@ Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/ping`,
    export OWNER_ID=<tumhara user id>
    python3 main.py
    ```
-4. Bot ko group mein add karo (**➕ Add me to your group** button ya manually)
+4. Bot ko group mein add karo (**➕ Add Sentinel to Group** button ya manually)
    aur admin rights do: **Delete Messages, Restrict Members, Ban Users**.
    Channel ke liye bot ko channel admin banao, phir group mein
    `/setchannel @username` — bas, management + guard shuru.

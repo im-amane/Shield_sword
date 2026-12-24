@@ -627,6 +627,8 @@ def send(chat_id, text, **kw):
     chat_id = _dest(chat_id)
     if not _clean_kw(kw):
         text = as_card(text)
+    if text == main_menu_text():  # screenshot look: bold/italic HTML
+        kw.setdefault("parse_mode", "HTML")
     return api("sendMessage", chat_id=chat_id, text=text, **_reply_kw(chat_id, kw))
 def _multipart(method, fields, file_field, filename, data, ctype="image/jpeg"):
     if not TOKEN: return None
@@ -864,23 +866,41 @@ HOME_ROW = [_btn("🏠 Home", "m:home")]
 def add_to_group_url():
     return f"https://t.me/{BOT_USERNAME}?startgroup=true" if BOT_USERNAME else ""
 def main_keyboard():
-    """Main menu: 8 button, 2 per row + Add-to-group. Kuch mix nahi."""
-    rows = [
-        [_btn("📜 Rules", "m:rules"),    _btn("👤 Member", "m:member")],
-        [_btn("📝 Notes", "m:notes"),    _btn("🔎 Filters", "m:filters")],
-        [_btn("📢 Channel", "m:channel"), _btn("🛡️ Security", "m:security")],
-        [_btn("🛡️ Admin", "m:admin"),    _btn("ℹ️ About", "m:about")],
-    ]
-    if add_to_group_url():
-        rows.append([{"text": "➕ Add me to your group", "url": add_to_group_url()}])
-    return _kb(rows)
+    """Screenshot wala main menu: Community/Help, Owner/About, Add, Cancel."""
+    add = ({"text": "➕ Add Sentinel to Group", "url": add_to_group_url()}
+           if add_to_group_url() else _btn("➕ Add Sentinel to Group", "m:addgroup"))
+    return _kb([
+        [_btn("🏠 Community", "m:community"), _btn("📚 Help Center", "m:helpcenter")],
+        [_btn("👑 Owner", "m:owner"), _btn("🛡️ About Sentinel", "m:about")],
+        [add],
+        [_btn("✖ Cancel", "m:cancel")],
+    ])
 def help_keyboard():  # purana naam, ab main menu hi hai
     return main_keyboard()
 def back_keyboard(back=None):
     row = ([_btn("⬅️ Admin", "m:admin")] if back == "admin" else []) + HOME_ROW
     return _kb([row])
 def main_menu_text():
-    return card("🛡️ Sentinel — Ani World", ["Kya chahiye? Button dabao 👇"])
+    """Screenshot wala /start look (HTML bold/italic, parse_mode send/edit mein)."""
+    return (
+        "<b>🛡️ Sentinel · Ani World 剣</b>\n"
+        "<i>Autonomous Community Security &amp; Management</i>\n\n"
+        "I am Sentinel, the security and management system built for Ani World "
+        "communities. I work quietly in the background to help keep groups and "
+        "channels safer.\n\n"
+        "╭─ <b>SECURITY SYSTEMS</b>\n"
+        "│ 🧩 New-member verification\n"
+        "│ 🚫 Anti-spam and link protection\n"
+        "│ 🧠 AI safety checks for text and captions\n"
+        "│ ⚔️ Raid and unusual-join monitoring\n"
+        "│ ⚖️ Moderation and security audit logs\n"
+        "│ 🔐 Owner reports and encrypted backups\n"
+        "╰──────────────────\n\n"
+        "Ordinary photos, videos, GIFs, documents and other normal media are "
+        "not blanket-deleted. AI Guard checks text and captions; it does not "
+        "verify visual copyright ownership.\n\n"
+        "<i>Protection with control. Moderation with context.</i>\n\n"
+        "Choose a section below to explore Sentinel.")
 HELP = main_menu_text()
 ADMIN_PAGES = {"admin", "manage", "security", "settings", "locks", "members",
                "logs", "raid", "approved", "blocklist", "disabled", "allowlist", "fed",
@@ -974,6 +994,51 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
     uid = (user or {}).get("id")
     if page in ADMIN_PAGES and not is_admin_user:
         return "🛡️ Ye sirf admin ke liye hai.", back_keyboard()
+    if page == "cancel":
+        return "✖ Cancelled.", _kb([])
+    if page == "community":
+        rows = [[_btn("📜 Rules", "m:rules"), _btn("👤 Member", "m:member")],
+                [_btn("📝 Notes", "m:notes"), _btn("🔎 Filters", "m:filters")]]
+        if MAIN_GROUP_URL:
+            rows.append([{"text": "🏠 Ani World Community", "url": MAIN_GROUP_URL}])
+        if add_to_group_url():
+            rows.append([{"text": "➕ Add Sentinel to Group", "url": add_to_group_url()}])
+        rows.append(HOME_ROW)
+        return card("🏠 Community", [
+            "Ani World group + channel management, ek jagah.",
+            "Rules, member record, notes aur filters button se dekho.",
+            "Admin kaam ke liye Help Center → Admin Panel."]), _kb(rows)
+    if page == "helpcenter":
+        return card("📚 Help Center", [
+            "Setup: ➕ Add Sentinel to Group dabao, phir admin rights do",
+            "(Delete, Restrict, Ban). Bas, guard shuru.",
+            "Channel ke liye bot ko channel admin banao, phir /setchannel.",
+            "Saare commands aur protection details neeche hain."]), _kb([
+            [_btn("📋 Commands", "m:commands"), _btn("🛡️ Protection", "m:protection")],
+            [_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")],
+            [_btn("🛡️ Admin Panel", "m:admin"), _btn("📜 Rules", "m:rules")],
+            HOME_ROW])
+    if page == "owner":
+        if not OWNER_ID or uid != OWNER_ID:
+            return "👑 Ye sirf owner ke liye hai.", back_keyboard()
+        q = lambda sql: conn.execute(sql).fetchone()[0]
+        return card("👑 Owner", [
+            f"Members recorded: {q('SELECT COUNT(*) FROM members')}"
+            f" · Audit entries: {q('SELECT COUNT(*) FROM audit')}",
+            f"Reports: {q('SELECT COUNT(*) FROM reports')}"
+            f" · © Reports: {q('SELECT COUNT(*) FROM copyright_reports')}"
+            f" · Pending appeals: {conn.execute('SELECT COUNT(*) FROM appeals WHERE status=?', ('pending',)).fetchone()[0]}",
+            f"Global bans: {q('SELECT COUNT(*) FROM gbans')}"
+            f" · Scheduled posts: {q('SELECT COUNT(*) FROM scheduled_posts WHERE done=0')}",
+            "Owner commands: /panel /backup /gbans /appeals"]), _kb([
+            [_btn("🛡️ Admin Panel", "m:admin"), _btn("🛡️ Security", "m:security")],
+            [_btn("📢 Channel", "m:channel"), _btn("📋 Commands", "m:commands")],
+            HOME_ROW])
+    if page == "addgroup":
+        return card("➕ Add Sentinel to Group", [
+            "Bot username abhi load nahi hua.",
+            "Group mein manually add karo, phir admin rights do",
+            "(Delete, Restrict, Ban)."]), back_keyboard()
     if page == "rules":
         return rules_text(conn, chat_id)[:900], back_keyboard()
     if page in ("member", "profile"):
@@ -1342,7 +1407,7 @@ def _handle(msg, conn, edited=False):
         return
 
     if cmd == "/start":
-        send_banner(chat_id, main_menu_text(), reply_markup=main_keyboard())
+        send(chat_id, main_menu_text(), reply_markup=main_keyboard())
     elif cmd == "/rules":
         send(chat_id, rules_text(conn,chat_id)[:900], reply_markup=back_keyboard())
     elif cmd in ("/help", "/menu"):
@@ -2005,12 +2070,13 @@ def handle(msg, conn, edited=False):
 def edit_menu(msg, text, keyboard):
     """Submenu = wahi message edit, naya message nahi (mix band)."""
     chat_id=(msg.get("chat") or {}).get("id"); mid=msg.get("message_id")
+    kw={"parse_mode":"HTML"} if text == main_menu_text() else {}
     if msg.get("photo"):
         r=api("editMessageCaption",chat_id=chat_id,message_id=mid,
-              caption=text[:1024],reply_markup=keyboard)
+              caption=text[:1024],reply_markup=keyboard,**kw)
     else:
         r=api("editMessageText",chat_id=chat_id,message_id=mid,
-              text=text,reply_markup=keyboard)
+              text=text,reply_markup=keyboard,**kw)
     if _ok(r) or "not modified" in str((r or {}).get("description","")):
         return True
     send(chat_id,text,reply=False,reply_markup=keyboard)  # purana message edit na ho to fallback
@@ -2043,6 +2109,11 @@ def handle_callback(cb, conn):
     legacy={"menu:rules":"rules","menu:about":"about","menu:help":"home",
             "menu:top":"home","menu:photo":"member"}
     page=legacy.get(data, data[2:] if data.startswith("m:") else "home")
+    if page == "cancel":  # menu band: message delete, na ho to khaali edit
+        api("answerCallbackQuery", callback_query_id=cb.get("id"), text="✖ Cancelled")
+        if not _ok(api("deleteMessage", chat_id=chat_id, message_id=msg.get("message_id"))):
+            edit_menu(msg, "✖ Cancelled.", _kb([]))
+        return
     # PM /connect: button PM mein, kaam connected group par
     eff_chat=chat_id
     if chat.get("type")=="private":
