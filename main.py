@@ -60,6 +60,8 @@ ANI_CHAIN=[
 ]
 ANI_CHANNELS=[(f"{e} {n}",f"https://t.me/{u}") for e,n,u,k,b in ANI_CHAIN if k=="channel"]
 ANI_GROUPS=[(f"{e} {n}",f"https://t.me/{u}") for e,n,u,k,b in ANI_CHAIN if k=="group"]
+GATE_CHAT="@weare_sword"  # Sentinel use karne ke liye ye group join zaruri
+GATE_URL="https://t.me/weare_sword"
 GAME_BOT_URL=os.environ.get("GAME_BOT_URL","https://t.me/Peakadvanture_bot").strip()
 MUSIC_BOT_USERNAME=os.environ.get("MUSIC_BOT_USERNAME","").strip().lstrip("@")
 MUSIC_REPO_URL="https://github.com/im-amane/telegram-vc-music-bot"
@@ -396,40 +398,31 @@ def message_lock_kind(msg):
     return ""
 def rules_text(conn, chat_id):
     return get_setting(conn,chat_id,"rules","") or RULES
-CHAIN_SOFT_LINE=("🔗 Ani World Chain (soft hai, force bilkul nahi): "
-  "Updates → Anime News → Announcements → Sword → Support → Ask & Listen.\n"
-  "Ek-ek karke join kar lo, pura maza milega — /community dabao 👇")
+CHAIN_SOFT_LINE=("⚔️ Sentinel use karne ke liye We Are Sword join karo: "
+  "https://t.me/weare_sword")
 def welcome_text(conn, chat_id, user, chat):
     base=fill_placeholders(get_setting(conn,chat_id,"welcome_text","") or WELCOME, user, chat)
-    return base if "Ani World Chain" in base else base+"\n\n"+CHAIN_SOFT_LINE
+    return base if "weare_sword" in base else base+"\n\n"+CHAIN_SOFT_LINE
 def community_chain_text():
-    """Community chart: Step 1-6, har step ka fayda, progress jaisa look."""
-    lines=["Bina force ke, ek-ek step aage badho 👇",""]
-    for i,(e,n,u,k,b) in enumerate(ANI_CHAIN,1):
-        lines.append(f"{'⬜' if i>1 else '▶️'} Step {i}/6 · {e} {n} ({k})")
-        lines.append(f"     ↳ {b}")
-        if i<6: lines.append("     ⬇️")
-    lines+=["","🏁 6/6 = pura Ani World unlock! Koi zabardasti nahi —",
-            "jab man kare, agla step join kar lo. 😊"]
-    return card("🔗 Ani World Community Chain",lines)
+    """Ani World chats: symbol buttons, numbered chart nahi."""
+    return ("<b>🏠 Ani World Community</b>\n"
+            "Neeche symbol button dabao, seedha chat khul jayega 👇\n\n"
+            "<blockquote>⚔️ <b>We Are Sword</b> — main group\n"
+            "📢 <b>AniWorld Updates</b> — har update sabse pehle\n"
+            "📰 <b>Anime News</b> · 📣 <b>Announcements</b>\n"
+            "💬 <b>Support</b> · 🎧 <b>Ask and Listen</b></blockquote>")
 def chainpost_text(step):
-    """Har chat ke liye ready pinned-post text: yahan step X, agla link chain mein."""
+    """Har chat ke liye ready pinned-post text (bina number ke)."""
     step=max(1,min(6,int(step)))
     e,n,u,k,b=ANI_CHAIN[step-1]
-    lines=[f"🔗 Ani World Community Chain — Step {step}/6",
-           f"{e} {n} mein swagat hai! {b}.",""]
-    if step<6:
-        ne,nn,nu,nk,nb=ANI_CHAIN[step]
-        lines+=[f"⬇️ Agla step {step+1}/6: {ne} {nn} — {nb}",
-                f"👉 https://t.me/{nu}",""]
-    else:
-        lines+=["🏁 Badhai ho, chain pura! 6/6 chats join kar liye.",
-                "Shuruaat dobara: 👉 https://t.me/AniWorldUpdates",""]
-    lines.append("Poori chain:")
-    for i,(ce,cn,cu,ck,cb) in enumerate(ANI_CHAIN,1):
-        mark="📍" if i==step else ("✅" if i<step else "⬜")
-        lines.append(f"{mark} {i}. {ce} {cn} — https://t.me/{cu}")
-    lines+=["","Koi force nahi hai — ek-ek karke join karo, pura Ani World tumhara hai. 🥷"]
+    lines=[f"{e} {n} mein swagat hai!", f"{b}.","",
+           "⚔️ Sentinel use karna hai to We Are Sword join karo:",
+           "👉 https://t.me/weare_sword","",
+           "📢 Updates: https://t.me/AniWorldUpdates",
+           "📰 Anime News: https://t.me/AniWorld_AnimeNews",
+           "📣 Announcements: https://t.me/AniWorldAnnouncements",
+           "💬 Support: https://t.me/you_know_support",
+           "🎧 Ask and Listen: https://t.me/ask_and_listen"]
     return "\n".join(lines)
 def goodbye_text(conn, chat_id, user, chat):
     return fill_placeholders(get_setting(conn,chat_id,"goodbye_text","") or
@@ -996,7 +989,7 @@ ABOUT = ("<b>🛡️ About Sentinel · Ani World 剣</b>\n"
     "🧭 <b>Management</b> — welcome, rules, notes, scheduled posts\n"
     "© <b>Copyright</b> — piracy guard, DMCA, media guard\n"
     "🤖 <b>Automation</b> — night/slow mode, cleanup, daily owner report</blockquote>\n\n"
-    "👑 Owner: @OWNER_USERNAME@\n"
+    
     "<i>Protection with control. Moderation with context.</i>")
 # (command, description) - registered with setMyCommands, shown in Telegram command menu
 COMMANDS = [
@@ -1127,7 +1120,7 @@ def owner_commands_text():
     return card("👑 Owner Commands (alag)", _cmd_lines(OWNER_CMDS) +
                 ["", "Ye commands sirf bot owner ke liye hain."])
 def about_text():
-    return ABOUT.replace("@OWNER_USERNAME@", "@"+OWNER_USERNAME)
+    return ABOUT
 
 # ---------- short inline menu (main 8 button, submenu = same message edit) ----------
 def _btn(text, data):
@@ -1138,15 +1131,18 @@ HOME_ROW = [_btn("🏠 Home", "m:home")]
 def add_to_group_url():
     return f"https://t.me/{BOT_USERNAME}?startgroup=true" if BOT_USERNAME else ""
 def main_keyboard():
-    """Aoi-style layout: Add full-width upar, phir 2-2 buttons, Cancel neeche."""
+    """Aoi-style symbol layout: Add full-width, phir symbol buttons 2-2."""
     add = ({"text": "➕ Add Sentinel to Group", "url": add_to_group_url()}
            if add_to_group_url() else _btn("➕ Add Sentinel to Group", "m:addgroup"))
     return _kb([
         [add],
-        [_btn("🔗 Community Chain", "m:community"), _btn("📚 Help Center", "m:helpcenter")],
-        [{"text": "👑 Owner", "url": OWNER_URL},
+        [{"text": "📢 Updates", "url": "https://t.me/AniWorldUpdates"},
+         {"text": "💬 We Are Sword", "url": GATE_URL}],
+        [_btn("📝 Help Center", "m:helpcenter"),
          _btn("🛡️ About Sentinel", "m:about")],
-        [_btn("✖ Cancel", "m:cancel")],
+        [{"text": "👑 Owner", "url": OWNER_URL},
+         _btn("📜 Rules", "m:rules")],
+        [_btn("🏠 Community", "m:community"), _btn("✖ Cancel", "m:cancel")],
     ])
 def help_keyboard():  # purana naam, ab main menu hi hai
     return main_keyboard()
@@ -1161,7 +1157,7 @@ def main_menu_text():
         "security + management khud sambhalta hoon.\n\n"
         "<blockquote>⚡ <b>Quick Start</b>\n"
         "• /secure — Ek tap mein full security ON\n"
-        "• /community — Community chain (Step 1-6)\n"
+        "• /community — Ani World chats\n"
         "• /rules — Group ke rules\n"
         "• /help — Commands + setup</blockquote>\n\n"
         "🍀 <i>Protection with control. Moderation with context.</i>\n"
@@ -1263,14 +1259,18 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
     if page == "cancel":
         return "✖ Cancelled.", _kb([])
     if page == "community":
-        rows=[[{"text":f"{i}️⃣ {e} {n} — Join","url":f"https://t.me/{u}"}]
-              for i,(e,n,u,k,b) in enumerate(ANI_CHAIN,1)]
-        rows.append([_btn("📜 Rules","m:rules")])
+        rows=[[{"text":"📢 Updates","url":"https://t.me/AniWorldUpdates"},
+               {"text":"📰 Anime News","url":"https://t.me/AniWorld_AnimeNews"}],
+              [{"text":"📣 Announcements","url":"https://t.me/AniWorldAnnouncements"},
+               {"text":"💬 We Are Sword","url":GATE_URL}],
+              [{"text":"🆘 Support","url":"https://t.me/you_know_support"},
+               {"text":"🎧 Ask and Listen","url":"https://t.me/ask_and_listen"}],
+              [_btn("📜 Rules","m:rules"),_btn("📝 Help Center","m:helpcenter")]]
         if is_admin_user:
-            rows.append([_btn("🛡️ Secure All (1 tap)","m:secure")])
+            rows.append([_btn("🛡️ Secure All","m:secure")])
         if add_to_group_url():
             rows.append([{"text":"➕ Add Sentinel to Group","url":add_to_group_url()}])
-        rows.append(HOME_ROW)
+        rows.append([_btn("⬅️ Back","m:home"),_btn("✖ Cancel","m:cancel")])
         return community_chain_text(), _kb(rows)
     if page == "entertainment":
         rows=[[{"text":"🎮 Peak Adventure Game Bot","url":GAME_BOT_URL},
@@ -1280,7 +1280,7 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
                          {"text":"🎵 Music Group Mein Add",
                           "url":f"https://t.me/{MUSIC_BOT_USERNAME}?startgroup=true"}])
         rows.append([{"text":"🎵 Music Bot Code (ready)","url":MUSIC_REPO_URL}])
-        rows.append([_btn("🔗 Community Chain","m:community")]+HOME_ROW)
+        rows.append([_btn("🏠 Community","m:community")]+HOME_ROW)
         lines=["🎮 Game bot ready hai — button se kholo ya group mein add karo.",
           "🎵 Music bot code ready hai; live karne ke liye chahiye:",
           "1) alag assistant Telegram account + session (host env mein, chat/GitHub mein kabhi nahi)",
@@ -1294,7 +1294,7 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             "Ek tap mein is group ki saari automation ON ho jayegi:",
             "anti-spam/link, flood, raid, captcha, locks, night/slow,",
             "copyright/piracy + media guard, clean service msgs, audit log,",
-            "soft community chain (force nahi) + channel post protection.",
+            "channel post protection.",
             "Force-subscribe default OFF rahega, owner chahe to on kare.",
             "Baad mein har setting button/command se manual badal sakte ho."]), _kb([
             [_btn("✅ Secure All ON Karo","m:secure:apply")],
@@ -1312,14 +1312,14 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("📋 Commands", "m:commands"), _btn("🛡️ Protection", "m:protection")],
             ] + ([[_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")],
                   [_btn("🛡️ Group Admin", "m:admin")]] if is_admin_user else []) + [
-            [_btn("🔗 Community Chain", "m:community"), _btn("📜 Rules", "m:rules")],
+            [_btn("🏠 Community", "m:community"), _btn("📜 Rules", "m:rules")],
             HOME_ROW])
     if page == "owner" or page.startswith("owner"):
         if not OWNER_ID or uid != OWNER_ID:
             return "👑 Ye sirf owner ke liye hai.", back_keyboard()
         owner_back = [_btn("👑 Owner Panel", "m:owner")] + HOME_ROW
         if page == "owner":
-            return card("👑 Owner Panel", [f"👑 Owner: @{OWNER_USERNAME} ({OWNER_URL})"]
+            return card("👑 Owner Panel", ["👑 Owner Panel"]
                         + owner_stats_lines(conn) + [
                 "",
                 "Owner ki nazar: alerts + logs + stats.",
@@ -1425,7 +1425,7 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("⬅️ Manage", "m:manage")] + HOME_ROW if is_admin_user else HOME_ROW])
     if page == "about":
         return about_text(), _kb([
-            [_btn("🔗 Community Chain", "m:community"), _btn("📋 Commands", "m:commands")],
+            [_btn("🏠 Community", "m:community"), _btn("📋 Commands", "m:commands")],
             [_btn("🛡️ Protection", "m:protection"), _btn("📚 Help Center", "m:helpcenter")],
             ] + ([[_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")]]
                  if is_admin_user else []) + [HOME_ROW])
@@ -1759,12 +1759,12 @@ def _handle(msg, conn, edited=False):
             # approved member: captcha nahi, seedha verified (raid mein bhi)
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("🔗 Community Chain","m:community"),_btn("📜 Rules","m:rules")],HOME_ROW]))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("🏠 Community","m:community"),_btn("📜 Rules","m:rules")],HOME_ROW]))
         elif get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
             pending_captcha[(chat_id, m["id"])] = (ans, time.time()+CAPTCHA_SECONDS)
             wtext=welcome_text(conn,chat_id,m,chat)
-            verify_kb=_kb([[_btn("✅ Main human hoon", f"m:verify:{m['id']}")],[_btn("🔗 Community Chain","m:community")]])
+            verify_kb=_kb([[_btn("✅ Main human hoon", f"m:verify:{m['id']}")],[_btn("🏠 Community","m:community")]])
             if get_setting(conn,chat_id,"welcome")=="on":
                 send_banner(chat_id, wtext +
                      f"\nVerify: button dabao ya {a} + {b} = ? likho ({CAPTCHA_SECONDS//60} min, warna kick)",
@@ -1776,7 +1776,7 @@ def _handle(msg, conn, edited=False):
         else:
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("🔗 Community Chain","m:community"),_btn("📜 Rules","m:rules")],HOME_ROW]))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("🏠 Community","m:community"),_btn("📜 Rules","m:rules")],HOME_ROW]))
     if (chat_id, uid) in pending_captcha and text.strip().isdigit():
         ans,expiry=pending_captcha[(chat_id, uid)]
         if int(text.strip()) != ans and time.time()<=expiry:
@@ -1856,7 +1856,11 @@ def _handle(msg, conn, edited=False):
         return
 
     if cmd == "/start":
-        send(chat_id, main_menu_text(), reply_markup=main_keyboard())
+        _g=gate_status(uid) if chat.get("type")=="private" else True
+        if _g is not True:
+            t,kb=gate_card(_g); send(chat_id,t,reply_markup=kb)
+        else:
+            send(chat_id, main_menu_text(), reply_markup=main_keyboard())
     elif cmd in ("/community","/entertainment"):
         t,kb=menu_page(cmd[1:],conn,chat_id,user,
                        is_admin_user=uid==OWNER_ID or is_admin(chat_id,uid))
@@ -1872,7 +1876,11 @@ def _handle(msg, conn, edited=False):
     elif cmd == "/rules":
         send(chat_id, rules_text(conn,chat_id)[:900], reply_markup=back_keyboard())
     elif cmd in ("/help", "/menu"):
-        send(chat_id, main_menu_text(), reply_markup=main_keyboard())
+        _g=gate_status(uid) if chat.get("type")=="private" else True
+        if _g is not True:
+            t,kb=gate_card(_g); send(chat_id,t,reply_markup=kb)
+        else:
+            send(chat_id, main_menu_text(), reply_markup=main_keyboard())
     elif cmd == "/ping":
         send(chat_id, card("🏓 Pong", ["Sentinel online hai. 🛡️"]))
     elif cmd == "/commands":
@@ -1952,7 +1960,7 @@ def _handle(msg, conn, edited=False):
                     "Copy karke usi chat mein post + pin kar do —",
                     "member agla link dekh kar khud chain aage badhayega."]),
                     banner="management",
-                    reply_markup=_kb([[_btn("🔗 Community Chain","m:community")],HOME_ROW]))
+                    reply_markup=_kb([[_btn("🏠 Community","m:community")],HOME_ROW]))
                 for i in steps:
                     e,n,u,k,b=ANI_CHAIN[i-1]
                     nxt=ANI_CHAIN[i] if i<6 else ANI_CHAIN[0]
@@ -2595,6 +2603,38 @@ def edit_menu(msg, text, keyboard, category=None):
     send(chat_id,text,reply=False,reply_markup=keyboard,banner=cat)
     return False
 
+_gate_alert_ts={}
+GATE_CHAIN=[("💬","We Are Sword","weare_sword"),
+            ("📢","AniWorld Updates","AniWorldUpdates"),
+            ("📰","Anime News","AniWorld_AnimeNews"),
+            ("📣","Announcements","AniWorldAnnouncements"),
+            ("🆘","Support","you_know_support"),
+            ("🎧","Ask and Listen","ask_and_listen")]
+def gate_status(user_id):
+    """Agla missing chat tuple, sab joined to True. Check fail = us chat ko
+    skip (fail-open) + owner alert, user hamesha block nahi hoga."""
+    if OWNER_ID and user_id==OWNER_ID: return True
+    for sym,name,uname in GATE_CHAIN:
+        st=is_channel_member_result(api("getChatMember",chat_id="@"+uname,user_id=user_id))
+        if st is False: return (sym,name,uname)
+        if st is None:
+            now=int(time.time()); key=(user_id,uname)
+            if now-_gate_alert_ts.get(key,0)>3600:
+                _gate_alert_ts[key]=now
+                log_admin(f"Gate check fail @{uname} user {user_id}",None,0,user_id,0,"gate-check-fail")
+                if OWNER_ID:
+                    send(OWNER_ID,f"⚠️ Gate check fail: @{uname} mein bot ko admin banao.",no_buttons=True)
+    return True
+def gate_card(missing=None):
+    sym,name,uname=missing if isinstance(missing,tuple) else GATE_CHAIN[0]
+    text=(f"<b>{sym} {name} Join Karo</b>\n"
+          "Aage badhne ke liye ye join karna hai.\n\n"
+          f"<blockquote>{sym} <b>{name}</b>\n"
+          "✅ Join karke <b>Joined — Check</b> dabao</blockquote>")
+    kb=_kb([[{"text":f"{sym} Join {name}","url":f"https://t.me/{uname}"}],
+            [_btn("✅ Joined — Check","m:gatecheck")],
+            [{"text":"👑 Owner","url":OWNER_URL},_btn("✖ Cancel","m:cancel")]])
+    return text,kb
 def handle_callback(cb, conn):
     """Inline menu: button dabao, wahi message badal jata hai. Back = Home."""
     msg = cb.get("message") or {}
@@ -2627,6 +2667,20 @@ def handle_callback(cb, conn):
         if not _ok(api("deleteMessage", chat_id=chat_id, message_id=msg.get("message_id"))):
             edit_menu(msg, "✖ Cancelled.", _kb([]))
         return
+    if page == "gatecheck":
+        _g=gate_status(uid)
+        if _g is not True:
+            api("answerCallbackQuery", callback_query_id=cb.get("id"),
+                text="Abhi join nahi dikha.", show_alert=True)
+            t,kb=gate_card(_g); edit_menu(msg,t,kb); return
+        api("answerCallbackQuery", callback_query_id=cb.get("id"), text="✅ Welcome!")
+        edit_menu(msg, main_menu_text(), main_keyboard()); return
+    if chat.get("type")=="private":
+        _g=gate_status(uid)
+        if _g is not True:
+            api("answerCallbackQuery", callback_query_id=cb.get("id"),
+                text="Pehle ye join karo.", show_alert=True)
+            t,kb=gate_card(_g); edit_menu(msg,t,kb); return
     # PM /connect: button PM mein, kaam connected group par
     eff_chat=chat_id
     if chat.get("type")=="private":
@@ -2732,7 +2786,7 @@ def handle_callback(cb, conn):
             lines=apply_secure_preset(conn,eff_chat,uid); toast="🛡️ Secure All ON"
             done(card("🛡️ Secure All ON Ho Gaya",lines),_kb([
                 [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
-                [_btn("🔗 Community Chain","m:community")]+HOME_ROW])); return
+                [_btn("🏠 Community","m:community")]+HOME_ROW])); return
         page="secure"
     elif page.startswith(("tog:","togch:","togcr:")):
         key=page.split(":",1)[1]
@@ -2804,7 +2858,7 @@ def handle_my_chat_member(upd, conn):
         send(chat_id,card("🛡️ Sentinel Active — Secure All ON",lines),
              reply=False,reply_markup=_kb([
                [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
-               [_btn("🔗 Community Chain","m:community")]+HOME_ROW]))
+               [_btn("🏠 Community","m:community")]+HOME_ROW]))
     elif chat.get("type")=="channel":
         record_audit(conn,chat_id,0,0,"channel-admin","Sentinel channel admin bana")
         if OWNER_ID:

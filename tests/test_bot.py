@@ -92,7 +92,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         self.calls = []
         self.orig_api, self.orig_send_photo = main.api, main.send_photo
         main.api = lambda method, **kw: (self.calls.append((method, kw)),
-                                         {"ok": True, "result": {"username": "sentinel_bot",
+                                         {"ok": True, "result": {"username": "sentinel_bot", "status": "member",
                                           "photos": [[{"file_id": "small"}, {"file_id": "big"}]]}})[1]
     def tearDown(self):
         main.api, main.send_photo = self.orig_api, self.orig_send_photo
@@ -299,11 +299,12 @@ class ShortMenuProtection(unittest.TestCase):
         rows=main.main_keyboard()["inline_keyboard"]
         self.assertEqual([[b["text"] for b in r] for r in rows],[
             ["➕ Add Sentinel to Group"],
-            ["🔗 Community Chain","📚 Help Center"],
-            ["👑 Owner","🛡️ About Sentinel"],
-            ["✖ Cancel"]])
+            ["📢 Updates","💬 We Are Sword"],
+            ["📝 Help Center","🛡️ About Sentinel"],
+            ["👑 Owner","📜 Rules"],
+            ["🏠 Community","✖ Cancel"]])
         self.assertEqual(rows[0][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
-        self.assertEqual(rows[3][0]["callback_data"],"m:cancel")
+        self.assertEqual(rows[4][1]["callback_data"],"m:cancel")
         text=main.main_menu_text()
         for needed in ("<b>🛡️ Sentinel · Ani World 剣</b>",
             "<blockquote>⚡ <b>Quick Start</b>","/secure","/community","/rules","/help",
@@ -313,14 +314,14 @@ class ShortMenuProtection(unittest.TestCase):
     def test_about_professional_short(self):
         text=main.about_text()
         for needed in ("<b>🛡️ About Sentinel","<blockquote>⚡ <b>What I Do</b>",
-            "Security","Management","Copyright","Automation","@im_amane","</blockquote>"):
+            "Security","Management","Copyright","Automation","</blockquote>"):
             self.assertIn(needed,text)
         self.assertLess(len(text),700)
         self.assertLess(len(main.main_menu_text()),500)
         c=main.db()
         t,kb=main.menu_page("about",c,-5,{"id":7})
         labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
-        self.assertIn("🔗 Community Chain",labels)
+        self.assertIn("🏠 Community",labels)
         self.assertTrue(any("Back" in l for l in labels))
         self.assertTrue(any("Cancel" in l for l in labels))
         self.assertFalse(any("Entertainment" in l or l=="👥 Members" for l in labels))
@@ -898,41 +899,43 @@ class SecureAllCommunity(unittest.TestCase):
         self.assertTrue(any("Peakadvanture_bot" in x for x in urls))
         self.assertTrue(any("telegram-vc-music-bot" in x for x in urls))
         self.assertIn("assistant",text)
-    def test_community_chain_chart_soft_no_force(self):
+    def test_community_no_numbers_and_sword_gate(self):
         text,kb=main.menu_page("community",self.c,-5,{"id":9},is_admin_user=False)
-        for i in range(1,7): self.assertIn(f"Step {i}/6",text)
-        order=[text.index(u) for u in ("AniWorld Updates","Anime News","Announcements",
-                                        "We Are Sword","You Know Support","Ask and Listen")]
-        self.assertEqual(order,sorted(order))  # chain order 1->6
-        self.assertIn("Koi zabardasti nahi",text)
+        self.assertNotIn("Step",text); self.assertNotIn("1.",text)
         labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
-        self.assertEqual(sum("Join" in t for t in labels),6)
-        self.assertFalse(any("Entertainment" in t or "Member" in t for t in labels))
-        self.assertTrue(any("Back" in t for t in labels))
+        self.assertFalse(any(t[:2] in ("1️⃣","2️⃣") for t in labels))
         self.assertTrue(any("Cancel" in t for t in labels))
-        # welcome soft suggestion, force nahi
+        self.assertTrue(any(t.startswith("⬅️") for t in labels))
         w=main.welcome_text(self.c,-5,{"first_name":"A"},{"title":"G"})
-        self.assertIn("Ani World Chain",w); self.assertIn("force bilkul nahi",w)
-        # secure preset: fsub default OFF (soft), owner on kar sakta hai
-        main.apply_secure_preset(self.c,-5,7)
-        self.assertEqual(main.get_setting(self.c,-5,"fsub","off"),"off")
-        main.set_setting(self.c,-5,"fsub","on")
-        self.assertEqual(main.get_setting(self.c,-5,"fsub"),"on")
-    def test_chainpost_owner_only_next_link(self):
+        self.assertIn("weare_sword",w)
+        # gate: join nahi = False, joined = True, check fail = None (fail-open)
+        main.api=lambda m,**kw:{"ok":True,"result":{"status":"left"}}
+        self.assertEqual(main.gate_status(99)[2],"weare_sword")
+        main.api=lambda m,**kw:{"ok":True,"result":{"status":"member"}}
+        self.assertIs(main.gate_status(99),True)
+        main.api=lambda m,**kw:None
+        self.assertIs(main.gate_status(12345),True)  # check fail = fail-open
+        t,kb=main.gate_card()
+        urls=[b.get("url","") for r in kb["inline_keyboard"] for b in r]
+        self.assertIn("https://t.me/weare_sword",urls)
+        self.assertTrue(any("Joined" in b["text"] for r in kb["inline_keyboard"] for b in r))
+        # /start private bina join = gate card, menu nahi
+        main.api=lambda m,**kw:(self.calls.append((m,kw)),
+            {"ok":True,"result":{"status":"left"}})[1]
+        self.calls.clear()
+        main.handle({"message_id":1,"text":"/start","chat":{"id":99,"type":"private"},
+                     "from":{"id":99,"first_name":"A"}},self.c)
+        sent=str(self.calls)
+        self.assertIn("We Are Sword",sent); self.assertNotIn("Quick Start",sent)
+    def test_chainpost_no_numbers(self):
         for i in range(1,7):
             t=main.chainpost_text(i)
-            self.assertIn(f"Step {i}/6",t)
-            nxt=main.ANI_CHAIN[i] if i<6 else main.ANI_CHAIN[0]
-            self.assertIn(f"https://t.me/{nxt[2]}",t)  # agla link chain mein
-        self.assertIn("chainpost",main.OWNER_CMDS[0][0]+str([c for c,_ in main.OWNER_CMDS]))
+            self.assertNotIn("Step",t)
+            self.assertIn("https://t.me/weare_sword",t)
         msg=lambda uid,txt: {"message_id":1,"text":txt,"chat":{"id":uid,"type":"private"},
                              "from":{"id":uid,"first_name":"A"}}
-        main.handle(msg(99,"/chainpost"),self.c)  # non-owner band
+        main.handle(msg(99,"/chainpost"),self.c)
         self.assertFalse(any("Pinned Posts" in str(kw) for m,kw in self.calls))
-        self.calls.clear(); main.handle(msg(7,"/chainpost 2"),self.c)
-        sent=[str(kw.get("caption",""))+str(kw.get("text","")) for m,kw in self.calls]
-        self.assertTrue(any("Step 2/6" in x for x in sent))
-        self.assertTrue(any("AniWorldAnnouncements" in x for x in sent))
     def test_secure_preset_and_manual_override(self):
         main.apply_secure_preset(self.c,-5,7)
         for k in ("antilink","captcha","clean","night","copyright","mediaguard","protect"):
@@ -1207,7 +1210,7 @@ class MaxProtection(unittest.TestCase):
         owner=[b for r in rows for b in r if "Owner" in b["text"]][0]
         self.assertEqual(owner.get("url"),"https://t.me/im_amane")
         text,kb=main.menu_page("owner",self.c,-5,{"id":7},is_admin_user=True)
-        self.assertIn("@im_amane",text)
+        self.assertNotIn("@im_amane",text)  # username sirf Owner button link mein
     def test_no_entertainment_members_buttons_back_cancel_everywhere(self):
         for page,adm in (("community",False),("helpcenter",False),("helpcenter",True),
                          ("admin",True),("manage",True),("about",False),
