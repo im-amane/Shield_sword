@@ -45,6 +45,8 @@ BACKUP_INTERVAL_HOURS=_env_int("BACKUP_INTERVAL_HOURS",24)
 WELCOME_BANNER=os.environ.get("WELCOME_BANNER","") or os.environ.get("WELCOME_PHOTO_URL","")
 BOT_PROFILE_PHOTO=os.environ.get("BOT_PROFILE_PHOTO","") or os.environ.get("PROFILE_PHOTO_URL","")
 BOT_USERNAME=os.environ.get("BOT_USERNAME","").lstrip("@")
+OWNER_USERNAME=os.environ.get("OWNER_USERNAME","im_amane").strip().lstrip("@") or "im_amane"
+OWNER_URL=f"https://t.me/{OWNER_USERNAME}"
 CHANNEL_ID=os.environ.get("CHANNEL_ID","").strip()  # default channel (@name ya -100 id), /setchannel se per-group override
 # Ani World community (Amane, 2026-12-24): 3 channel + 3 group = 6 chats
 ANI_CHANNELS=[("📢 AniWorld Updates","https://t.me/AniWorldUpdates"),
@@ -1093,7 +1095,8 @@ def main_keyboard():
            if add_to_group_url() else _btn("➕ Add Sentinel to Group", "m:addgroup"))
     return _kb([
         [_btn("🏠 Community", "m:community"), _btn("📚 Help Center", "m:helpcenter")],
-        [_btn("👑 Owner", "m:owner"), _btn("🛡️ About Sentinel", "m:about")],
+        [{"text": f"👑 Owner @{OWNER_USERNAME}", "url": OWNER_URL},
+         _btn("🛡️ About Sentinel", "m:about")],
         [add],
         [_btn("✖ Cancel", "m:cancel")],
     ])
@@ -1277,7 +1280,8 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             return "👑 Ye sirf owner ke liye hai.", back_keyboard()
         owner_back = [_btn("👑 Owner Panel", "m:owner")] + HOME_ROW
         if page == "owner":
-            return card("👑 Owner Panel", owner_stats_lines(conn) + [
+            return card("👑 Owner Panel", [f"👑 Owner: @{OWNER_USERNAME} ({OWNER_URL})"]
+                        + owner_stats_lines(conn) + [
                 "",
                 "Owner ki nazar: alerts + logs + stats.",
                 "Dusre groups ki chat content yahan nahi dikhti — privacy pehle.",

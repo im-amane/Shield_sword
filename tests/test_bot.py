@@ -299,7 +299,7 @@ class ShortMenuProtection(unittest.TestCase):
         rows=main.main_keyboard()["inline_keyboard"]
         self.assertEqual([[b["text"] for b in r] for r in rows],[
             ["🏠 Community","📚 Help Center"],
-            ["👑 Owner","🛡️ About Sentinel"],
+            ["👑 Owner @im_amane","🛡️ About Sentinel"],
             ["➕ Add Sentinel to Group"],["✖ Cancel"]])
         self.assertEqual(rows[2][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
         self.assertEqual(rows[3][0]["callback_data"],"m:cancel")
@@ -1155,3 +1155,10 @@ class MaxProtection(unittest.TestCase):
             {"ok":True,"result":{"status":"left","user":{"id":42}}})[1]
         self.assertEqual(main.sweep_zombie_cleanup(self.c,now+8*86400),1)
         self.assertIsNone(main.member_row(self.c,-5,42))
+
+    def test_owner_button_opens_im_amane(self):
+        rows=main.main_keyboard()["inline_keyboard"]
+        owner=[b for r in rows for b in r if "Owner" in b["text"]][0]
+        self.assertEqual(owner.get("url"),"https://t.me/im_amane")
+        text,kb=main.menu_page("owner",self.c,-5,{"id":7},is_admin_user=True)
+        self.assertIn("@im_amane",text)

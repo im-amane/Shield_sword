@@ -96,7 +96,7 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   poori aati hain. Banner pehli baar upload hokar Telegram file_id cache se
   chalta hai, isliye har reply slow nahi hota. `/start`/`/help`
   par screenshot wala Sentinel look (SECURITY SYSTEMS tree) + button:
-  🏠 Community | 📚 Help Center, 👑 Owner (sirf owner) | 🛡️ About Sentinel,
+  🏠 Community | 📚 Help Center, 👑 Owner @im_amane (https://t.me/im_amane khulta hai) | 🛡️ About Sentinel,
   **➕ Add Sentinel to Group**, ✖ Cancel (menu band). Submenu wahi message edit karta
   hai, har page par back + **🏠 Home**. **🛡️ Admin Panel**: Manage, Security,
   Settings (copyright/fsub/protect/media-guard समेत saare toggles), Locks,
