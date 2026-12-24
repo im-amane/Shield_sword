@@ -887,9 +887,44 @@ class SecureAllCommunity(unittest.TestCase):
         self.assertTrue(any("Peakadvanture_bot" in x for x in urls))
         self.assertTrue(any("telegram-vc-music-bot" in x for x in urls))
         self.assertIn("assistant",text)
+    def test_community_chain_chart_soft_no_force(self):
+        text,kb=main.menu_page("community",self.c,-5,{"id":9},is_admin_user=False)
+        for i in range(1,7): self.assertIn(f"Step {i}/6",text)
+        order=[text.index(u) for u in ("AniWorld Updates","Anime News","Announcements",
+                                        "We Are Sword","You Know Support","Ask and Listen")]
+        self.assertEqual(order,sorted(order))  # chain order 1->6
+        self.assertIn("Koi zabardasti nahi",text)
+        labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
+        self.assertEqual(sum("Join" in t for t in labels),6)
+        self.assertFalse(any("Entertainment" in t or "Member" in t for t in labels))
+        self.assertTrue(any("Back" in t for t in labels))
+        self.assertTrue(any("Cancel" in t for t in labels))
+        # welcome soft suggestion, force nahi
+        w=main.welcome_text(self.c,-5,{"first_name":"A"},{"title":"G"})
+        self.assertIn("Ani World Chain",w); self.assertIn("force bilkul nahi",w)
+        # secure preset: fsub default OFF (soft), owner on kar sakta hai
+        main.apply_secure_preset(self.c,-5,7)
+        self.assertEqual(main.get_setting(self.c,-5,"fsub","off"),"off")
+        main.set_setting(self.c,-5,"fsub","on")
+        self.assertEqual(main.get_setting(self.c,-5,"fsub"),"on")
+    def test_chainpost_owner_only_next_link(self):
+        for i in range(1,7):
+            t=main.chainpost_text(i)
+            self.assertIn(f"Step {i}/6",t)
+            nxt=main.ANI_CHAIN[i] if i<6 else main.ANI_CHAIN[0]
+            self.assertIn(f"https://t.me/{nxt[2]}",t)  # agla link chain mein
+        self.assertIn("chainpost",main.OWNER_CMDS[0][0]+str([c for c,_ in main.OWNER_CMDS]))
+        msg=lambda uid,txt: {"message_id":1,"text":txt,"chat":{"id":uid,"type":"private"},
+                             "from":{"id":uid,"first_name":"A"}}
+        main.handle(msg(99,"/chainpost"),self.c)  # non-owner band
+        self.assertFalse(any("Pinned Posts" in str(kw) for m,kw in self.calls))
+        self.calls.clear(); main.handle(msg(7,"/chainpost 2"),self.c)
+        sent=[str(kw.get("caption",""))+str(kw.get("text","")) for m,kw in self.calls]
+        self.assertTrue(any("Step 2/6" in x for x in sent))
+        self.assertTrue(any("AniWorldAnnouncements" in x for x in sent))
     def test_secure_preset_and_manual_override(self):
         main.apply_secure_preset(self.c,-5,7)
-        for k in ("antilink","captcha","clean","night","copyright","mediaguard","fsub","protect"):
+        for k in ("antilink","captcha","clean","night","copyright","mediaguard","protect"):
             self.assertEqual(main.get_setting(self.c,-5,k),"on",k)
         self.assertEqual(main.get_setting(self.c,-5,"slow"),"5")
         self.assertEqual(main.channel_ref(self.c,-5),"@AniWorldUpdates")

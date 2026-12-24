@@ -19,8 +19,14 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   media copy channel par. `/channel post text` bhi chalta hai.
 - **Scheduled posts**: `/schedule 2h text` ya `/schedule 18:30 text` (IST),
   `/scheduled` list, `/unschedule id` — time par auto-post.
-- **Force-subscribe**: `/fsub on` — channel join kiye bina group message
-  delete + join button warning (admin/approved exempt, API fail = fail-open).
+- **Community chain (soft, force nahi)**: `/community` par Step 1-6 chart —
+  Updates → Anime News → Announcements → We Are Sword → You Know Support →
+  Ask and Listen, har step ka fayda + Join button. Welcome mein soft chain
+  suggestion aata hai. Owner `/chainpost` (ya `/chainpost 3`) se har chat ka
+  ready pinned-post text le sakta hai jisme agla link chain mein hota hai.
+- **Force-subscribe**: default **OFF** (chain soft hai). Owner chahe to
+  `/fsub on` — tab channel join kiye bina group message delete + join button
+  warning (admin/approved exempt, API fail = fail-open).
 - **Group management**: welcome banner + captcha, custom rules/welcome/goodbye,
   notes (`/save`, `#naam`), keyword filters (auto-reply), pin/promote/demote/
   title, invite link, member details (`/member`, `/whois`, `/id` profile photo
@@ -130,12 +136,11 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 | `/stats` | Group ki stats dekho |
 | `/appeal` | Ban hatane ki appeal bhejo |
 | `/connect` | PM se group chalao |
-| `/community` | Ani World channels + groups |
-| `/entertainment` | Game + music bots |
+| `/community` | Community chain chart (Step 1-6) |
 | `/disconnect` | PM connection band karo |
 | `/ping` | Bot online hai ya nahi |
 
-Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/admins` = admin list.
+Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/admins` = admin list, `/entertainment` = game + music bots.
 
 Har command ki short description `/commands` mein milti hai. Owner commands
 (👑) alag hain — sirf owner ko dikhte hain, baki sab ke liye user + admin
@@ -234,6 +239,7 @@ hata sakta hai.
 | `/gbans` | Global ban list (sirf owner) |
 | `/appeals` | Appeals dekho (sirf owner) |
 | `/dailyreport` | Aaj ki owner report (sirf owner) |
+| `/chainpost` | Pinned chain post text (sirf owner) |
 
 ## Setup
 1. BotFather mein bot banao (`/newbot`), token lo. Group Privacy **off** karo

@@ -49,12 +49,17 @@ OWNER_USERNAME=os.environ.get("OWNER_USERNAME","im_amane").strip().lstrip("@") o
 OWNER_URL=f"https://t.me/{OWNER_USERNAME}"
 CHANNEL_ID=os.environ.get("CHANNEL_ID","").strip()  # default channel (@name ya -100 id), /setchannel se per-group override
 # Ani World community (Amane, 2026-12-24): 3 channel + 3 group = 6 chats
-ANI_CHANNELS=[("📢 AniWorld Updates","https://t.me/AniWorldUpdates"),
-  ("📰 AniWorld Anime News","https://t.me/AniWorld_AnimeNews"),
-  ("📣 AniWorld Announcements","https://t.me/AniWorldAnnouncements")]
-ANI_GROUPS=[("⚔️ We Are Sword","https://t.me/weare_sword"),
-  ("🆘 You Know Support","https://t.me/you_know_support"),
-  ("🎧 Ask and Listen","https://t.me/ask_and_listen")]
+# Community chain: bina force, ek-ek step join karne ka soft chart (Step 1 -> 6)
+ANI_CHAIN=[
+  ("📢","AniWorld Updates","AniWorldUpdates","channel","Har nayi update sabse pehle yahan"),
+  ("📰","AniWorld Anime News","AniWorld_AnimeNews","channel","Anime ki taaza khabar, roz"),
+  ("📣","AniWorld Announcements","AniWorldAnnouncements","channel","Bade elaan aur events yahan"),
+  ("⚔️","We Are Sword","weare_sword","group","Main group — dost, baat-cheet, maza"),
+  ("🆘","You Know Support","you_know_support","group","Madad chahiye? Yahan poochho"),
+  ("🎧","Ask and Listen","ask_and_listen","group","Sawaal poochho, sabki suno"),
+]
+ANI_CHANNELS=[(f"{e} {n}",f"https://t.me/{u}") for e,n,u,k,b in ANI_CHAIN if k=="channel"]
+ANI_GROUPS=[(f"{e} {n}",f"https://t.me/{u}") for e,n,u,k,b in ANI_CHAIN if k=="group"]
 GAME_BOT_URL=os.environ.get("GAME_BOT_URL","https://t.me/Peakadvanture_bot").strip()
 MUSIC_BOT_USERNAME=os.environ.get("MUSIC_BOT_USERNAME","").strip().lstrip("@")
 MUSIC_REPO_URL="https://github.com/im-amane/telegram-vc-music-bot"
@@ -355,7 +360,7 @@ def set_lock(conn, chat_id, kind, on):
 # ---------- one-tap Secure All preset (automated, manual override hamesha) ----------
 SECURE_PRESET={"antilink":"on","captcha":"on","welcome":"on","clean":"on",
   "night":"on","night_hours":"23-7","slow":"5","copyright":"on",
-  "mediaguard":"on","fsub":"on","protect":"on","block_action":"delete"}
+  "mediaguard":"on","fsub":"off","protect":"on","block_action":"delete"}
 SECURE_LOCKS=["url","forward","inline","contact","poll","location"]
 def apply_secure_preset(conn, chat_id, actor=0):
     """Ek tap: saari automation ON. Baad mein har toggle button/command se badal sakte ho."""
@@ -366,7 +371,8 @@ def apply_secure_preset(conn, chat_id, actor=0):
     record_audit(conn,chat_id,actor,0,"secure-preset","Secure All preset applied")
     return ["✅ Anti-link · Captcha · Welcome · Clean join/leave",
       "✅ Flood/duplicate/raid guard (hamesha auto) · 🌙 Night 23-7 IST · 🐌 Slow 5s",
-      "✅ © Copyright/piracy guard · Media guard · Force-subscribe (@AniWorldUpdates)",
+      "✅ © Copyright/piracy guard · Media guard · 🔗 Soft community chain (force nahi)",
+      "ℹ️ Force-subscribe default OFF hai — owner chahe to /fsub on kare.",
       "✅ Channel post protection (forward/save band, jahan Telegram allow kare)",
       "🔒 Locks: links, forwards, inline, contacts, polls, location",
       "Manual override: Settings/Security buttons ya commands se kabhi bhi badlo."]
@@ -390,8 +396,41 @@ def message_lock_kind(msg):
     return ""
 def rules_text(conn, chat_id):
     return get_setting(conn,chat_id,"rules","") or RULES
+CHAIN_SOFT_LINE=("🔗 Ani World Chain (soft hai, force bilkul nahi): "
+  "Updates → Anime News → Announcements → Sword → Support → Ask & Listen.\n"
+  "Ek-ek karke join kar lo, pura maza milega — /community dabao 👇")
 def welcome_text(conn, chat_id, user, chat):
-    return fill_placeholders(get_setting(conn,chat_id,"welcome_text","") or WELCOME, user, chat)
+    base=fill_placeholders(get_setting(conn,chat_id,"welcome_text","") or WELCOME, user, chat)
+    return base if "Ani World Chain" in base else base+"\n\n"+CHAIN_SOFT_LINE
+def community_chain_text():
+    """Community chart: Step 1-6, har step ka fayda, progress jaisa look."""
+    lines=["Bina force ke, ek-ek step aage badho 👇",""]
+    for i,(e,n,u,k,b) in enumerate(ANI_CHAIN,1):
+        lines.append(f"{'⬜' if i>1 else '▶️'} Step {i}/6 · {e} {n} ({k})")
+        lines.append(f"     ↳ {b}")
+        if i<6: lines.append("     ⬇️")
+    lines+=["","🏁 6/6 = pura Ani World unlock! Koi zabardasti nahi —",
+            "jab man kare, agla step join kar lo. 😊"]
+    return card("🔗 Ani World Community Chain",lines)
+def chainpost_text(step):
+    """Har chat ke liye ready pinned-post text: yahan step X, agla link chain mein."""
+    step=max(1,min(6,int(step)))
+    e,n,u,k,b=ANI_CHAIN[step-1]
+    lines=[f"🔗 Ani World Community Chain — Step {step}/6",
+           f"{e} {n} mein swagat hai! {b}.",""]
+    if step<6:
+        ne,nn,nu,nk,nb=ANI_CHAIN[step]
+        lines+=[f"⬇️ Agla step {step+1}/6: {ne} {nn} — {nb}",
+                f"👉 https://t.me/{nu}",""]
+    else:
+        lines+=["🏁 Badhai ho, chain pura! 6/6 chats join kar liye.",
+                "Shuruaat dobara: 👉 https://t.me/AniWorldUpdates",""]
+    lines.append("Poori chain:")
+    for i,(ce,cn,cu,ck,cb) in enumerate(ANI_CHAIN,1):
+        mark="📍" if i==step else ("✅" if i<step else "⬜")
+        lines.append(f"{mark} {i}. {ce} {cn} — https://t.me/{cu}")
+    lines+=["","Koi force nahi hai — ek-ek karke join karo, pura Ani World tumhara hai. 🥷"]
+    return "\n".join(lines)
 def goodbye_text(conn, chat_id, user, chat):
     return fill_placeholders(get_setting(conn,chat_id,"goodbye_text","") or
         "👋 {name} left {chat}. Sayonara, shinobi!", user, chat)
@@ -781,7 +820,7 @@ def banner_category(text, explicit=None):
                       "ban", "kick", "spam", "flood", "strike", "guard", "night mode",
                       "slow", "blocklist", "approved", "federation", "fban")),
         ("help", ("help", "commands", "rules", "about sentinel", "guardian")),
-        ("management", ("community", "member", "admin", "settings", "notes", "filter",
+        ("management", ("community chain","chainpost","community", "member", "admin", "settings", "notes", "filter",
                         "logs", "stats", "manage", "invite", "pin", "promote")),
     ]
     for cat, words in rules:
@@ -971,8 +1010,7 @@ COMMANDS = [
     ("stats", "Group ki stats dekho"),
     ("appeal", "Ban hatane ki appeal bhejo"),
     ("connect", "PM se group chalao"),
-    ("community", "Ani World channels + groups"),
-    ("entertainment", "Game + music bots"),
+    ("community", "Community chain chart (Step 1-6)"),
     ("disconnect", "PM connection band karo"),
     ("ping", "Bot online hai ya nahi"),
     ("save", "Note save karo: /save naam text"),
@@ -1052,11 +1090,12 @@ COMMANDS = [
     ("gbans", "Global ban list (sirf owner)"),
     ("appeals", "Appeals dekho (sirf owner)"),
     ("dailyreport", "Aaj ki owner report (sirf owner)"),
+    ("chainpost", "Pinned chain post text (sirf owner)"),
 ]
-_OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals", "dailyreport"}
+_OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals", "dailyreport", "chainpost"}
 _EVERYONE = {"start","help","commands","about","info","rules","id",
   "member","whois","report","dmca","notes","get","filters","locks",
-  "locktypes","stats","appeal","connect","disconnect","community","entertainment","ping"}
+  "locktypes","stats","appeal","connect","disconnect","community","ping"}
 EVERYONE_CMDS = [c for c in COMMANDS if c[0] in _EVERYONE]
 ADMIN_CMDS = [c for c in COMMANDS if c[0] not in _EVERYONE and c[0] not in _OWNER]
 OWNER_CMDS = [c for c in COMMANDS if c[0] in _OWNER]
@@ -1223,19 +1262,15 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
     if page == "cancel":
         return "✖ Cancelled.", _kb([])
     if page == "community":
-        rows=[[ {"text":t,"url":u} for t,u in ANI_CHANNELS[i:i+2]] for i in (0,2)]
-        rows+=[[ {"text":t,"url":u} for t,u in ANI_GROUPS[i:i+2]] for i in (0,2)]
+        rows=[[{"text":f"{i}️⃣ {e} {n} — Join","url":f"https://t.me/{u}"}]
+              for i,(e,n,u,k,b) in enumerate(ANI_CHAIN,1)]
         rows.append([_btn("📜 Rules","m:rules")])
-        rows.append([_btn("👤 Member","m:member"),_btn("📝 Notes","m:notes")])
         if is_admin_user:
             rows.append([_btn("🛡️ Secure All (1 tap)","m:secure")])
         if add_to_group_url():
             rows.append([{"text":"➕ Add Sentinel to Group","url":add_to_group_url()}])
         rows.append(HOME_ROW)
-        return card("🏠 Ani World Community",[
-            "3 channel + 3 group = 6 chats, sab ek jagah 👇",
-            "Sentinel har group mein auto guard chalata hai;",
-            "admin button se kabhi bhi manual badal sakta hai."]), _kb(rows)
+        return community_chain_text(), _kb(rows)
     if page == "entertainment":
         rows=[[{"text":"🎮 Peak Adventure Game Bot","url":GAME_BOT_URL},
                {"text":"🎮 Game Group Mein Add","url":GAME_BOT_URL+"?startgroup=true"}]]
@@ -1258,7 +1293,8 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             "Ek tap mein is group ki saari automation ON ho jayegi:",
             "anti-spam/link, flood, raid, captcha, locks, night/slow,",
             "copyright/piracy + media guard, clean service msgs, audit log,",
-            "force-subscribe + channel post protection.",
+            "soft community chain (force nahi) + channel post protection.",
+            "Force-subscribe default OFF rahega, owner chahe to on kare.",
             "Baad mein har setting button/command se manual badal sakte ho."]), _kb([
             [_btn("✅ Secure All ON Karo","m:secure:apply")],
             [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
@@ -1720,12 +1756,12 @@ def _handle(msg, conn, edited=False):
             # approved member: captcha nahi, seedha verified (raid mein bhi)
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("📜 Rules","m:rules")]+HOME_ROW]))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("🔗 Community Chain","m:community"),_btn("📜 Rules","m:rules")],HOME_ROW]))
         elif get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
             pending_captcha[(chat_id, m["id"])] = (ans, time.time()+CAPTCHA_SECONDS)
             wtext=welcome_text(conn,chat_id,m,chat)
-            verify_kb=_kb([[_btn("✅ Main human hoon", f"m:verify:{m['id']}")]])
+            verify_kb=_kb([[_btn("✅ Main human hoon", f"m:verify:{m['id']}")],[_btn("🔗 Community Chain","m:community")]])
             if get_setting(conn,chat_id,"welcome")=="on":
                 send_banner(chat_id, wtext +
                      f"\nVerify: button dabao ya {a} + {b} = ? likho ({CAPTCHA_SECONDS//60} min, warna kick)",
@@ -1737,7 +1773,7 @@ def _handle(msg, conn, edited=False):
         else:
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("📜 Rules","m:rules")]+HOME_ROW]))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("🔗 Community Chain","m:community"),_btn("📜 Rules","m:rules")],HOME_ROW]))
     if (chat_id, uid) in pending_captcha and text.strip().isdigit():
         ans,expiry=pending_captcha[(chat_id, uid)]
         if int(text.strip()) != ans and time.time()<=expiry:
@@ -1898,6 +1934,28 @@ def _handle(msg, conn, edited=False):
         else:
             send(chat_id, daily_report_text(conn), banner="owner",
                  reply_markup=_kb([[_btn("👑 Owner Panel","m:owner")],HOME_ROW]))
+    elif cmd == "/chainpost":
+        if uid != OWNER_ID:
+            send(chat_id, "Owner only.")
+        else:
+            arg=(args[0].lstrip("@").lower() if args else "")
+            steps=[i for i,(e,n,u,k,b) in enumerate(ANI_CHAIN,1)
+                   if not arg or arg=="all" or arg==str(i) or arg==u.lower()]
+            if not steps:
+                send(chat_id,"Use: /chainpost (saare 6) · /chainpost 3 · /chainpost @AniWorldUpdates")
+            else:
+                send(chat_id,card("📌 Chain Pinned Posts — Ready",[
+                    "Neeche har chat ka ready pinned-post text hai.",
+                    "Copy karke usi chat mein post + pin kar do —",
+                    "member agla link dekh kar khud chain aage badhayega."]),
+                    banner="management",
+                    reply_markup=_kb([[_btn("🔗 Community Chain","m:community")],HOME_ROW]))
+                for i in steps:
+                    e,n,u,k,b=ANI_CHAIN[i-1]
+                    nxt=ANI_CHAIN[i] if i<6 else ANI_CHAIN[0]
+                    send(chat_id,chainpost_text(i),raw=True,banner="management",
+                         reply_markup=_kb([[ {"text":f"⬇️ Agla: {nxt[0]} {nxt[1]}",
+                                              "url":f"https://t.me/{nxt[2]}"} ],HOME_ROW]))
     elif cmd == "/backup":
         if uid != OWNER_ID:
             send(chat_id,"Owner only.")
