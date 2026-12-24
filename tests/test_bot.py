@@ -126,28 +126,30 @@ class CommandsProfilePhoto(unittest.TestCase):
         main.send_photo = lambda chat_id, photo, caption="", **kw: (
             photos.append((chat_id, bool(photo), caption, kw)), {"ok": True})[1]
         main.handle(self.msg("/help"), c)
-        sent = [kw for m, kw in self.calls if m == "sendMessage"]
-        self.assertIn("SECURITY SYSTEMS", sent[-1]["text"])  # screenshot look
-        self.assertEqual(sent[-1]["reply_parameters"]["message_id"], 10)
-        self.assertIn("inline_keyboard", sent[-1]["reply_markup"])
+        # professional look: banner picture + screenshot-style caption card
+        self.assertTrue(photos and photos[-1][1])
+        self.assertIn("SECURITY SYSTEMS", photos[-1][2])
+        self.assertEqual(photos[-1][3]["reply_parameters"]["message_id"], 10)
+        self.assertIn("inline_keyboard", photos[-1][3]["reply_markup"])
+        self.assertEqual(photos[-1][3]["_category"], "home")
         main.handle(self.msg("/about", mid=11), c)
         self.assertTrue(photos and photos[-1][1])  # logo photo ke saath
         self.assertIn("Sentinel", photos[-1][2])
-        main.handle(self.msg("/xyzabc", mid=12), c)
-        sent = [kw for m, kw in self.calls if m == "sendMessage"]
-        self.assertIn("Unknown command /xyzabc", sent[-1]["text"])
-        self.assertEqual(sent[-1]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "m:home")
+        main.handle(self.msg("/xyzabc", mid=12), c)  # error reply par bhi banner
+        self.assertIn("Unknown command /xyzabc", photos[-1][2])
+        self.assertEqual(photos[-1][3]["_category"], "alert")
+        self.assertEqual(photos[-1][3]["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "m:home")
         main.handle(self.msg("/hlep", mid=13), c)  # typo -> suggestion
-        sent = [kw for m, kw in self.calls if m == "sendMessage"]
-        self.assertIn("/help", sent[-1]["text"])
+        self.assertIn("/help", photos[-1][2])
     def test_start_welcome_banner_and_member_photo(self):
         c = main.db(); photos = []
         main.send_photo = lambda chat_id, photo, caption="", **kw: (
             photos.append((chat_id, photo, caption, kw)), {"ok": True})[1]
-        main.handle(self.msg("/start"), c)  # screenshot look = text menu, banner nahi
-        sent=[kw for m,kw in self.calls if m=="sendMessage"]
-        self.assertIn("SECURITY SYSTEMS", sent[-1]["text"])
-        self.assertEqual(sent[-1].get("parse_mode"),"HTML")
+        main.handle(self.msg("/start"), c)  # upar banner, neeche screenshot look card
+        self.assertTrue(photos and photos[-1][1])
+        self.assertIn("SECURITY SYSTEMS", photos[-1][2])
+        self.assertEqual(photos[-1][3].get("parse_mode"),"HTML")
+        self.assertEqual(photos[-1][3]["_category"],"home")
         # new member welcome banner + captcha
         main.handle({"message_id": 20, "chat": {"id": -5, "type": "supergroup"},
                      "from": {"id": 1, "first_name": "Admin"},
@@ -908,3 +910,103 @@ class SecureAllCommunity(unittest.TestCase):
         self.assertEqual(self.c.execute(
             "SELECT COUNT(*) FROM audit WHERE action='channel-post'").fetchone()[0],1)
         self.assertTrue(any(kw.get("chat_id")==7 for m,kw in self.calls if m=="sendMessage"))
+
+
+class BannerDesign(unittest.TestCase):
+    """Har reply: category banner picture + clean card; fail = text fallback."""
+    def setUp(self):
+        self.calls=[]; self.photos=[]
+        self.orig_api, self.orig_photo = main.api, main.send_photo
+        self.orig_multi, self.orig_owner = main._multipart, main.OWNER_ID
+        main.OWNER_ID=7
+        main.api=lambda method,**kw:(self.calls.append((method,kw)),
+            {"ok":True,"result":{"username":"sentinel_bot","status":"administrator",
+             "photo":[{"file_id":"fid-banner"}]}})[1]
+        main.send_photo=lambda chat_id,photo,caption="",**kw:(
+            self.photos.append((chat_id,photo,caption,kw)),{"ok":True})[1]
+    def tearDown(self):
+        main.api, main.send_photo = self.orig_api, self.orig_photo
+        main._multipart, main.OWNER_ID = self.orig_multi, self.orig_owner
+        main._REPLY_CTX.clear(); main._PHOTO_FILE_IDS.clear()
+    def msg(self,text,uid=7,mid=10,**extra):
+        m={"message_id":mid,"chat":{"id":-5,"type":"supergroup","title":"Ani World"},
+           "from":{"id":uid,"first_name":"Amane"},"text":text}
+        m.update(extra); return m
+    def test_category_banners_embedded_and_inferred(self):
+        import base64
+        for cat in ("home","security","management","channel","copyright",
+                    "entertainment","help","owner","welcome","alert"):
+            data=base64.b64decode(main.CATEGORY_BANNERS_B64[cat])
+            self.assertTrue(data.startswith(b"\xff\xd8"),cat)  # JPEG
+            self.assertGreater(len(data),10000,cat)
+        self.assertEqual(main.banner_category("© Copyright report"),"copyright")
+        self.assertEqual(main.banner_category("📢 Channel panel"),"channel")
+        self.assertEqual(main.banner_category("🎮 Entertainment bots"),"entertainment")
+        self.assertEqual(main.banner_category("👑 Owner panel"),"owner")
+        self.assertEqual(main.banner_category("⚠️ Warn 1/3"),"alert")
+        self.assertEqual(main.banner_category("🔇 Muted."),"security")
+        self.assertEqual(main.banner_category("📜 Rules"),"help")
+    def test_every_command_reply_has_banner(self):
+        c=main.db()
+        for cmd in ("/rules","/commands","/ping","/secure","/channel","/copyright"):
+            self.photos.clear(); main.handle(self.msg(cmd),c)
+            self.assertTrue(self.photos,cmd)
+            self.assertTrue(self.photos[-1][1],cmd)  # picture bytes/file_id
+            self.assertIn("inline_keyboard",self.photos[-1][3]["reply_markup"],cmd)
+            self.assertLessEqual(len(self.photos[-1][2]),1024,cmd)
+        # moderation action reply
+        self.photos.clear()
+        main.handle(self.msg("/warn",reply_to_message={"message_id":1,"from":{"id":9}}),c)
+        self.assertTrue(self.photos and "Warn" in self.photos[-1][2])
+    def test_automated_notice_and_owner_report_banner(self):
+        c=main.db()
+        main.guard_strike(c,-5,{"id":9,"first_name":"Spam"},"link")
+        self.assertTrue(self.photos and "Strike" in self.photos[-1][2])
+        self.photos.clear()
+        main.ADMIN_LOG_CHAT_ID="-100777"
+        try:
+            main.log_admin("Guard link chat -5 user 9",c,-5,0,9,"guard")
+        finally:
+            main.ADMIN_LOG_CHAT_ID=""
+        self.assertTrue(self.photos and self.photos[-1][0]==-100777)
+    def test_photo_fail_text_fallback_and_overflow(self):
+        main.send_photo=lambda *a,**kw: None
+        main.send(99,"🛡️ Test card\nline")
+        sent=[kw for m,kw in self.calls if m=="sendMessage"]
+        self.assertIn("Test card",sent[-1]["text"])  # crash nahi, text gaya
+        # lambi details: banner caption chhota, poora text neeche
+        self.photos.clear()
+        main.send_photo=lambda chat_id,photo,caption="",**kw:(
+            self.photos.append((chat_id,photo,caption,kw)),{"ok":True})[1]
+        long_text="📜 Logs\n"+"x"*2000
+        main.send(99,long_text)
+        self.assertLessEqual(len(self.photos[-1][2]),1024)
+        sent=[kw for m,kw in self.calls if m=="sendMessage"]
+        self.assertIn("x"*2000,sent[-1]["text"])  # kuch kata nahi
+    def test_file_id_cache_and_media_edit_swap(self):
+        # pehla upload file_id cache kare, dusra wahi use kare
+        main.send_photo=self.orig_photo
+        main._multipart=lambda method,fields,ff,fn,data,ctype="image/jpeg":(
+            self.calls.append((method,fields)),
+            {"ok":True,"result":{"photo":[{"file_id":"cached-1"}]}})[1]
+        main.send(99,"🛡️ Secure All ON",banner="security")
+        self.assertEqual(main._PHOTO_FILE_IDS.get("security"),"cached-1")
+        main.send(99,"🛡️ Secure All ON",banner="security")
+        photo_calls=[kw for m,kw in self.calls if m=="sendPhoto"]
+        self.assertEqual(photo_calls[-1]["photo"],"cached-1")  # dobara upload nahi
+        # submenu: photo message par category banner swap (editMessageMedia)
+        self.calls.clear()
+        msg={"message_id":50,"chat":{"id":-5,"type":"supergroup"},
+             "photo":[{"file_id":"old"}]}
+        main.edit_menu(msg,"© Copyright Guard\n──────────────────\nreport karo",
+                       main.back_keyboard(),category="copyright")
+        media=[kw for m,kw in self.calls if m=="editMessageMedia"]
+        self.assertTrue(media)
+        self.assertIn("Copyright Guard",media[-1]["media"]["caption"])
+        # media edit fail -> caption edit fallback
+        main._multipart=lambda *a,**kw: None
+        main._PHOTO_FILE_IDS.pop("copyright",None)
+        self.calls.clear()
+        main.edit_menu(msg,"© Copyright Guard\n──────────────────\nreport karo",
+                       main.back_keyboard(),category="copyright")
+        self.assertIn("editMessageCaption",[m for m,_ in self.calls])

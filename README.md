@@ -78,7 +78,14 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 - Night mode (IST), slow mode, clean join/leave messages, scheduled channel
   posts, auto backup (integrity-checked SQLite snapshot + rotation, owner
   `/backup` file DM mein), audit log + optional `ADMIN_LOG_CHAT_ID` channel.
-- **Clean inline look**: har reply short card + inline buttons. `/start`/`/help`
+- **Professional banner look**: har reply — command, menu, moderation, error,
+  automated notice, owner/audit report — upar category banner picture
+  (home/security/management/channel/copyright/entertainment/help/owner/
+  welcome/alert), neeche saaf caption card + inline buttons (2 per row,
+  back/home). Submenu wahi photo message par banner swap + caption edit
+  karta hai. Photo fail ho to text fallback, lambi details caption ke neeche
+  poori aati hain. Banner pehli baar upload hokar Telegram file_id cache se
+  chalta hai, isliye har reply slow nahi hota. `/start`/`/help`
   par screenshot wala Sentinel look (SECURITY SYSTEMS tree) + button:
   🏠 Community | 📚 Help Center, 👑 Owner (sirf owner) | 🛡️ About Sentinel,
   **➕ Add Sentinel to Group**, ✖ Cancel (menu band). Submenu wahi message edit karta
@@ -258,7 +265,7 @@ warna restart par members/settings reset ho jayenge — `/backup` se snapshot le
 | File | Kaam |
 |---|---|
 | `main.py` | Poora bot (stdlib only) |
-| `assets_data.py` | Embedded banner + logo (base64 JPEG) |
+| `assets_data.py` | Embedded banner + logo + 10 category banners (base64 JPEG) |
 | `app/main.py` | Railway entry wrapper |
 | `tests/test_bot.py` | Unittest suite |
 | `.env.example` | Saare env vars, bina asli values ke |

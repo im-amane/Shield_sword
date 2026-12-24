@@ -14,9 +14,10 @@ Secrets live only in host env vars - never in chat or GitHub.
 """
 import base64, difflib, glob, hashlib, json, os, random, re, sqlite3, time, urllib.request, urllib.error, uuid
 try:
-    from assets_data import BANNER_JPG_B64, LOGO_JPG_B64
+    from assets_data import BANNER_JPG_B64, LOGO_JPG_B64, CATEGORY_BANNERS_B64
 except Exception:  # assets optional - text fallback everywhere
     BANNER_JPG_B64 = LOGO_JPG_B64 = ""
+    CATEGORY_BANNERS_B64 = {}
 from collections import defaultdict, deque
 
 TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -645,18 +646,90 @@ def _default_kb():
                                   {"text": "🏠 Home", "callback_data": "m:home"}]]}
 def _clean_kw(kw):
     """Har reply par inline buttons default; raw/no_buttons sirf internal/user-content ke liye."""
+    if kw.pop("_prepared", False):
+        return True  # send() ne card+buttons pehle hi set kar diye
     raw = kw.pop("raw", False)
     if kw.pop("no_buttons", False):
         kw.pop("reply_markup", None)
     elif "reply_markup" not in kw:
         kw["reply_markup"] = _default_kb()
     return raw
+# ---------- professional banner design system ----------
+# Har reply: upar category banner picture, neeche saaf caption card + buttons.
+# Photo fail ho to text fallback, bot kabhi crash nahi. Pehli baar upload,
+# phir Telegram file_id cache se wahi banner turant (dobara upload nahi).
+_PHOTO_FILE_IDS = {}
+_BANNER_BYTES = {}
+def banner_category(text, explicit=None):
+    """Reply ke topic se banner category: security/management/channel/..."""
+    if explicit in CATEGORY_BANNERS_B64:
+        return explicit
+    t = (text or "").lower()
+    if "security systems" in t or "sentinel · ani world" in t:
+        return "home"
+    rules = [
+        ("copyright", ("copyright", "dmca", "©", "piracy", "media guard", "repost")),
+        ("entertainment", ("entertainment", "peak adventure", "music bot", "game bot")),
+        ("channel", ("channel", "force-subscribe", "scheduled post", "📢", "post protection")),
+        ("welcome", ("welcome to ani world", "swagat", "verified", "verify:", "goodbye")),
+        ("owner", ("owner", "sentinel panel", "backup", "global ban", "gban")),
+        ("alert", ("unknown command", "🚨", "⚠️", "❌", "raid", "report admin", "alert")),
+        ("security", ("secure", "security", "captcha", "anti-", "lock", "warn", "mute",
+                      "ban", "kick", "spam", "flood", "strike", "guard", "night mode",
+                      "slow", "blocklist", "approved", "federation", "fban")),
+        ("help", ("help", "commands", "rules", "about sentinel", "guardian")),
+        ("management", ("community", "member", "admin", "settings", "notes", "filter",
+                        "logs", "stats", "manage", "invite", "pin", "promote")),
+    ]
+    for cat, words in rules:
+        if any(w in t for w in words):
+            return cat
+    return "home"
+def category_photo(cat):
+    """Cached Telegram file_id, warna embedded banner bytes."""
+    if cat in _PHOTO_FILE_IDS:
+        return _PHOTO_FILE_IDS[cat]
+    if cat not in _BANNER_BYTES:
+        b64 = CATEGORY_BANNERS_B64.get(cat) or CATEGORY_BANNERS_B64.get("home", "")
+        try:
+            _BANNER_BYTES[cat] = base64.b64decode(b64) if b64 else ""
+        except Exception:
+            _BANNER_BYTES[cat] = ""
+    return _BANNER_BYTES[cat]
+def _remember_photo(cat, result):
+    try:
+        fid = result["result"]["photo"][-1]["file_id"]
+        if cat and fid:
+            _PHOTO_FILE_IDS[cat] = fid
+    except Exception:
+        pass
+def _caption_overflow(text):
+    """Caption limit 1024: lambi details katengi nahi, neeche alag message."""
+    if len(text) <= 1024:
+        return text, None
+    title = next((l for l in text.splitlines() if l.strip()), "🛡️ Sentinel")
+    return card(title[:120], ["📄 Poori details neeche wale message mein 👇"]), text
 def send(chat_id, text, **kw):
+    """Har bot reply banner picture + clean card + buttons ke saath.
+    banner=False sirf internal; banner="security" category force karta hai."""
     chat_id = _dest(chat_id)
+    banner = kw.pop("banner", True)
     if not _clean_kw(kw):
         text = as_card(text)
     if text == main_menu_text():  # screenshot look: bold/italic HTML
         kw.setdefault("parse_mode", "HTML")
+    kw = _reply_kw(chat_id, kw)  # threaded reply banner par bhi
+    if banner is not False:
+        cat = banner_category(text, banner if isinstance(banner, str) else None)
+        caption, overflow = _caption_overflow(text)
+        photo_kw = dict(kw); photo_kw["_prepared"] = True; photo_kw["_category"] = cat
+        result = send_photo(chat_id, category_photo(cat), caption, **photo_kw)
+        if _ok(result):
+            if overflow:  # poori details, bina buttons ke saaf text
+                api("sendMessage", chat_id=chat_id, text=overflow,
+                    **_reply_kw(chat_id, {"reply": False}))
+            return result
+        # photo fail (ya banner asset nahi) -> text fallback, reply kabhi ruke nahi
     return api("sendMessage", chat_id=chat_id, text=text, **_reply_kw(chat_id, kw))
 def _multipart(method, fields, file_field, filename, data, ctype="image/jpeg"):
     if not TOKEN: return None
@@ -685,17 +758,21 @@ def _photo_bytes(photo):
 def send_photo(chat_id, photo, caption="", **kw):
     """Photo ke saath reply. photo = bytes | local path | URL | Telegram file_id."""
     chat_id = _dest(chat_id)
+    cat = kw.pop("_category", None)
     if not _clean_kw(kw):
         caption = as_card(caption)
     kw = _reply_kw(chat_id, kw)
     caption = (caption or "")[:1024]  # Telegram caption limit
     data = _photo_bytes(photo)
     if data:
-        return _multipart("sendPhoto", {"chat_id": chat_id, "caption": caption, **kw},
-                          "photo", "ani-world.jpg", data)
-    if photo:
-        return api("sendPhoto", chat_id=chat_id, photo=photo, caption=caption, **kw)
-    return None
+        result = _multipart("sendPhoto", {"chat_id": chat_id, "caption": caption, **kw},
+                            "photo", "sentinel-banner.jpg", data)
+    elif photo:
+        result = api("sendPhoto", chat_id=chat_id, photo=photo, caption=caption, **kw)
+    else:
+        return None
+    _remember_photo(cat, result)  # agli baar file_id se turant banner
+    return result
 def _ok(result):
     return bool(result and result.get("ok"))
 def banner_photo():
@@ -703,9 +780,11 @@ def banner_photo():
 def logo_photo():
     return BOT_PROFILE_PHOTO or (base64.b64decode(LOGO_JPG_B64) if LOGO_JPG_B64 else "")
 def send_banner(chat_id, caption, **kw):
-    """Welcome/about banner photo reply; photo fail ho to text fallback."""
-    if _ok(send_photo(chat_id, banner_photo(), caption, **kw)): return True
-    send(chat_id, caption, **kw); return False
+    """Welcome banner photo reply; photo fail ho to banner-card/text fallback."""
+    cat = kw.pop("banner", "welcome")
+    photo = WELCOME_BANNER or category_photo(cat) or banner_photo()
+    if _ok(send_photo(chat_id, photo, caption, _category=cat, **kw)): return True
+    send(chat_id, caption, banner=cat, **kw); return False
 def profile_photo_file_id(user_id, api_func=None):
     r = (api_func or api)("getUserProfilePhotos", user_id=user_id, offset=0, limit=1)
     try:
@@ -730,7 +809,8 @@ def log_admin(text, conn=None, chat_id=0, actor=0, target=0, action="log"):
     if conn is not None:
         record_audit(conn, chat_id, actor, target, action, text[:500])
     if ADMIN_LOG_CHAT_ID:
-        try: send(int(ADMIN_LOG_CHAT_ID), "🛡️ "+text, no_buttons=True, raw=True)
+        try: send(int(ADMIN_LOG_CHAT_ID), "🛡️ "+text, no_buttons=True, raw=True,
+                  banner=banner_category(text))
         except ValueError: pass  # galat chat id set hai, audit table mein log ho gaya
 
 def guard_strike(conn, chat_id, user, reason):
@@ -2078,7 +2158,9 @@ def _handle(msg, conn, edited=False):
             # slow mode: bahut jaldi dusra message delete (strike nahi)
             slow_secs=int(get_setting(conn,chat_id,"slow","0") or 0)
             if slow_guard.check(chat_id,uid,slow_secs):
-                api("deleteMessage",chat_id=chat_id,message_id=msg["message_id"]); return
+                api("deleteMessage",chat_id=chat_id,message_id=msg["message_id"])
+                log_admin(f"Slow mode delete chat {chat_id} user {uid}",conn,chat_id,0,uid,"slow")
+                return
             blocked=match_blockword(conn,chat_id,text)
             if blocked:
                 action=get_setting(conn,chat_id,"block_action","delete")
@@ -2142,19 +2224,46 @@ def handle(msg, conn, edited=False):
         return
     _handle(msg, conn, edited=edited)
 
-def edit_menu(msg, text, keyboard):
-    """Submenu = wahi message edit, naya message nahi (mix band)."""
+PAGE_CATEGORY = {"home":"home","community":"management","entertainment":"entertainment",
+    "helpcenter":"help","commands":"help","rules":"help","about":"help","notes":"management",
+    "filters":"management","members":"management","manage":"management","admin":"management",
+    "settings":"management","logs":"management","approved":"security","blocklist":"security",
+    "disabled":"security","allowlist":"security","fed":"security","security":"security",
+    "locks":"security","raid":"alert","secure":"security","channel":"channel",
+    "scheduled":"channel","copyright":"copyright","owner":"owner","member":"management"}
+def edit_menu(msg, text, keyboard, category=None):
+    """Submenu = wahi photo message edit: category banner swap + caption card.
+    Media edit fail ho to caption edit, woh bhi fail to naya banner message."""
     chat_id=(msg.get("chat") or {}).get("id"); mid=msg.get("message_id")
+    text = as_card(text) if text != main_menu_text() else text
     kw={"parse_mode":"HTML"} if text == main_menu_text() else {}
+    cat = banner_category(text, category)
+    caption, overflow = _caption_overflow(text)
     if msg.get("photo"):
-        r=api("editMessageCaption",chat_id=chat_id,message_id=mid,
-              caption=text[:1024],reply_markup=keyboard,**kw)
+        photo = category_photo(cat)
+        media = {"type":"photo","media":photo if isinstance(photo,str) else "attach://banner",
+                 "caption":caption, **kw}
+        if isinstance(photo,(bytes,bytearray)) and photo:
+            r=_multipart("editMessageMedia",
+                {"chat_id":chat_id,"message_id":mid,"media":media,"reply_markup":keyboard},
+                "banner","sentinel-banner.jpg",bytes(photo))
+        elif photo:
+            r=api("editMessageMedia",chat_id=chat_id,message_id=mid,media=media,
+                  reply_markup=keyboard)
+        else:
+            r=None
+        _remember_photo(cat, r)
+        if not _ok(r) and "not modified" not in str((r or {}).get("description","")):
+            r=api("editMessageCaption",chat_id=chat_id,message_id=mid,
+                  caption=caption,reply_markup=keyboard,**kw)
     else:
         r=api("editMessageText",chat_id=chat_id,message_id=mid,
               text=text,reply_markup=keyboard,**kw)
     if _ok(r) or "not modified" in str((r or {}).get("description","")):
+        if overflow and msg.get("photo"):
+            api("sendMessage",chat_id=chat_id,text=overflow)
         return True
-    send(chat_id,text,reply=False,reply_markup=keyboard)  # purana message edit na ho to fallback
+    send(chat_id,text,reply=False,reply_markup=keyboard,banner=cat)
     return False
 
 def handle_callback(cb, conn):
@@ -2198,7 +2307,9 @@ def handle_callback(cb, conn):
     def done(text,keyboard):
         api("answerCallbackQuery", callback_query_id=cb.get("id"),
             **({"text":toast} if toast else {}))
-        edit_menu(msg,text,keyboard)
+        base_page = page.split(":")[0]
+        edit_menu(msg,text,keyboard,
+                  category=PAGE_CATEGORY.get(base_page) or banner_category(text))
     if page.startswith("dmdel:"):
         parts=page.split(":")
         rep_chat=int(parts[1]) if len(parts)>2 and parts[1].lstrip("-").isdigit() else 0
