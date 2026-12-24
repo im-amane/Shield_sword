@@ -398,7 +398,7 @@ def message_lock_kind(msg):
     return ""
 def rules_text(conn, chat_id):
     return get_setting(conn,chat_id,"rules","") or RULES
-CHAIN_SOFT_LINE=("⚔️ Sentinel use karne ke liye We Are Sword join karo: "
+CHAIN_SOFT_LINE=("⚔️ Ani World se judna hai to We Are Sword bhi dekho: "
   "https://t.me/weare_sword")
 def welcome_text(conn, chat_id, user, chat):
     base=fill_placeholders(get_setting(conn,chat_id,"welcome_text","") or WELCOME, user, chat)
@@ -416,7 +416,7 @@ def chainpost_text(step):
     step=max(1,min(6,int(step)))
     e,n,u,k,b=ANI_CHAIN[step-1]
     lines=[f"{e} {n} mein swagat hai!", f"{b}.","",
-           "⚔️ Sentinel use karna hai to We Are Sword join karo:",
+           "⚔️ Main group bhi dekho:",
            "👉 https://t.me/weare_sword","",
            "📢 Updates: https://t.me/AniWorldUpdates",
            "📰 Anime News: https://t.me/AniWorld_AnimeNews",
@@ -1130,14 +1130,19 @@ def _kb(rows):
 HOME_ROW = [_btn("🏠 Home", "m:home")]
 def add_to_group_url():
     return f"https://t.me/{BOT_USERNAME}?startgroup=true" if BOT_USERNAME else ""
+def cross_link_row(seed=None):
+    """Rotating soft cross-links: har baar 2 alag Ani World chats, bina force."""
+    import time as _t
+    i=(int(_t.time())//3600 if seed is None else int(seed))%len(ANI_CHAIN)
+    return [{"text":f"{ANI_CHAIN[(i+j)%len(ANI_CHAIN)][0]} {ANI_CHAIN[(i+j)%len(ANI_CHAIN)][1].replace('AniWorld ','')}",
+             "url":f"https://t.me/{ANI_CHAIN[(i+j)%len(ANI_CHAIN)][2]}"} for j in range(2)]
 def main_keyboard():
     """Aoi-style symbol layout: Add full-width, phir symbol buttons 2-2."""
     add = ({"text": "➕ Add Sentinel to Group", "url": add_to_group_url()}
            if add_to_group_url() else _btn("➕ Add Sentinel to Group", "m:addgroup"))
     return _kb([
         [add],
-        [{"text": "📢 Updates", "url": "https://t.me/AniWorldUpdates"},
-         {"text": "💬 We Are Sword", "url": GATE_URL}],
+        cross_link_row(),
         [_btn("📝 Help Center", "m:helpcenter"),
          _btn("🛡️ About Sentinel", "m:about")],
         [{"text": "👑 Owner", "url": OWNER_URL},
@@ -1856,11 +1861,7 @@ def _handle(msg, conn, edited=False):
         return
 
     if cmd == "/start":
-        _g=gate_status(uid) if chat.get("type")=="private" else True
-        if _g is not True:
-            t,kb=gate_card(_g); send(chat_id,t,reply_markup=kb)
-        else:
-            send(chat_id, main_menu_text(), reply_markup=main_keyboard())
+        send(chat_id, main_menu_text(), reply_markup=main_keyboard())
     elif cmd in ("/community","/entertainment"):
         t,kb=menu_page(cmd[1:],conn,chat_id,user,
                        is_admin_user=uid==OWNER_ID or is_admin(chat_id,uid))
@@ -1876,11 +1877,7 @@ def _handle(msg, conn, edited=False):
     elif cmd == "/rules":
         send(chat_id, rules_text(conn,chat_id)[:900], reply_markup=back_keyboard())
     elif cmd in ("/help", "/menu"):
-        _g=gate_status(uid) if chat.get("type")=="private" else True
-        if _g is not True:
-            t,kb=gate_card(_g); send(chat_id,t,reply_markup=kb)
-        else:
-            send(chat_id, main_menu_text(), reply_markup=main_keyboard())
+        send(chat_id, main_menu_text(), reply_markup=main_keyboard())
     elif cmd == "/ping":
         send(chat_id, card("🏓 Pong", ["Sentinel online hai. 🛡️"]))
     elif cmd == "/commands":
@@ -2668,19 +2665,8 @@ def handle_callback(cb, conn):
             edit_menu(msg, "✖ Cancelled.", _kb([]))
         return
     if page == "gatecheck":
-        _g=gate_status(uid)
-        if _g is not True:
-            api("answerCallbackQuery", callback_query_id=cb.get("id"),
-                text="Abhi join nahi dikha.", show_alert=True)
-            t,kb=gate_card(_g); edit_menu(msg,t,kb); return
         api("answerCallbackQuery", callback_query_id=cb.get("id"), text="✅ Welcome!")
         edit_menu(msg, main_menu_text(), main_keyboard()); return
-    if chat.get("type")=="private":
-        _g=gate_status(uid)
-        if _g is not True:
-            api("answerCallbackQuery", callback_query_id=cb.get("id"),
-                text="Pehle ye join karo.", show_alert=True)
-            t,kb=gate_card(_g); edit_menu(msg,t,kb); return
     # PM /connect: button PM mein, kaam connected group par
     eff_chat=chat_id
     if chat.get("type")=="private":

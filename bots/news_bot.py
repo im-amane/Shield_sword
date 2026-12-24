@@ -63,10 +63,6 @@ def handle(msg):
         if not arg: send(chat,"Use: /post <text>"); return
         ok=sum(1 for c in CHANNELS if (api("sendMessage",chat_id=c,text=arg,parse_mode="HTML") or {}).get("ok"))
         send(chat,f"📢 Post ho gaya: {ok}/3 channel."); return
-    missing=gate_next(uid,CHAIN)
-    if missing:
-        t,k=gate_card(missing,"News bot use karne ke liye ye join karna hai.")
-        send(chat,t,k); return
     send(chat,start_text(),start_kb())
 def handle_callback(cb):
     msg=cb.get("message") or {}; chat=(msg.get("chat") or {}).get("id")
@@ -74,11 +70,6 @@ def handle_callback(cb):
     if data=="cancel":
         api("answerCallbackQuery",callback_query_id=cb.get("id"),text="✖ Cancelled")
         api("deleteMessage",chat_id=chat,message_id=msg.get("message_id")); return
-    missing=gate_next(uid,CHAIN)
-    if missing:
-        api("answerCallbackQuery",callback_query_id=cb.get("id"),text="Abhi join nahi dikha.",show_alert=True)
-        t,k=gate_card(missing,"News bot use karne ke liye ye join karna hai.")
-        api("editMessageText",chat_id=chat,message_id=msg.get("message_id"),text=t,parse_mode="HTML",reply_markup=k); return
     api("answerCallbackQuery",callback_query_id=cb.get("id"),text="✅ Welcome!")
     api("editMessageText",chat_id=chat,message_id=msg.get("message_id"),text=start_text(),parse_mode="HTML",reply_markup=start_kb())
 def main():

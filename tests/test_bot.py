@@ -297,9 +297,10 @@ class ShortMenuProtection(unittest.TestCase):
         return [kw for m,kw in self.calls if m in ("editMessageText","editMessageCaption")]
     def test_main_menu_screenshot_look(self):
         rows=main.main_keyboard()["inline_keyboard"]
-        self.assertEqual([[b["text"] for b in r] for r in rows],[
-            ["➕ Add Sentinel to Group"],
-            ["📢 Updates","💬 We Are Sword"],
+        self.assertEqual([b["text"] for b in rows[0]],["➕ Add Sentinel to Group"])
+        self.assertEqual(len(rows[1]),2)  # rotating soft cross-links
+        self.assertTrue(all(b["url"].startswith("https://t.me/") for b in rows[1]))
+        self.assertEqual([[b["text"] for b in r] for r in rows[2:]],[
             ["📝 Help Center","🛡️ About Sentinel"],
             ["👑 Owner","📜 Rules"],
             ["🏠 Community","✖ Cancel"]])
@@ -865,7 +866,7 @@ class ChannelCopyright(unittest.TestCase):
         for word in ("Community","Help Center","Owner","About Sentinel",
                      "Add Sentinel to Group","Cancel"):
             self.assertIn(word,joined)
-        for gone in ("Top","Anime","Reminder"):
+        for gone in ("Top XP","Reminder"):
             self.assertNotIn(gone,joined)
         self.cb("m:settings")
         labels=" ".join(b["text"] for r in self.edits()[-1]["reply_markup"]["inline_keyboard"] for b in r)
@@ -919,14 +920,16 @@ class SecureAllCommunity(unittest.TestCase):
         urls=[b.get("url","") for r in kb["inline_keyboard"] for b in r]
         self.assertIn("https://t.me/weare_sword",urls)
         self.assertTrue(any("Joined" in b["text"] for r in kb["inline_keyboard"] for b in r))
-        # /start private bina join = gate card, menu nahi
+        # /start private bina join = menu khulega (soft links, force nahi)
         main.api=lambda m,**kw:(self.calls.append((m,kw)),
             {"ok":True,"result":{"status":"left"}})[1]
         self.calls.clear()
         main.handle({"message_id":1,"text":"/start","chat":{"id":99,"type":"private"},
                      "from":{"id":99,"first_name":"A"}},self.c)
         sent=str(self.calls)
-        self.assertIn("We Are Sword",sent); self.assertNotIn("Quick Start",sent)
+        self.assertIn("Quick Start",sent)
+        rows=main.cross_link_row(0); self.assertEqual(len(rows),2)
+        self.assertNotEqual(main.cross_link_row(0),main.cross_link_row(1))
     def test_chainpost_no_numbers(self):
         for i in range(1,7):
             t=main.chainpost_text(i)
