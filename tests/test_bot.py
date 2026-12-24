@@ -309,7 +309,7 @@ class ShortMenuProtection(unittest.TestCase):
             "SECURITY SYSTEMS","New-member verification",
             "Anti-spam and link protection","AI safety checks for text and captions",
             "Raid and unusual-join monitoring","Moderation and security audit logs",
-            "Owner reports and encrypted backups","not blanket-deleted",
+            "Owner reports and automatic backups","not blanket-deleted",
             "<i>Protection with control. Moderation with context.</i>",
             "Choose a section below to explore Sentinel."):
             self.assertIn(needed,text)
@@ -723,7 +723,7 @@ class InlineCleanPanels(unittest.TestCase):
         main.handle(self.msg("/menu",uid=8,mid=12),self.c)
         self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
         self.assertLessEqual(len(main.COMMANDS),100)  # Telegram menu limit
-        self.assertEqual(len(main.COMMANDS),99)
+        self.assertEqual(len(main.COMMANDS),100)
     def test_pm_connect_panel_buttons(self):
         main.set_connection(self.c,7,-5)
         self.cb("m:tog:antilink",chat_id=99,chat_type="private")
@@ -1080,3 +1080,78 @@ class OwnerPanel(unittest.TestCase):
             "SELECT detail FROM audit WHERE action='channel-post'").fetchone()[0]
         self.assertEqual(detail,"")
         self.assertTrue(any(ch["chat_id"]==-1002 for ch in main.known_chats(self.c)))
+
+
+class MaxProtection(unittest.TestCase):
+    """Maximum copyright+security: episode-leak, obfuscated link, owner alert."""
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        main.OWNER_ID=7
+        main.api=lambda m,**kw:(self.calls.append((m,kw)),
+            {"ok":True,"result":{"username":"sentinel_bot","status":"member"}})[1]
+        self.c=main.db()
+    def tearDown(self):
+        main.api=self.orig_api; main.OWNER_ID=self.orig_owner; main._REPLY_CTX.clear()
+    def msg(self,text,uid=9,mid=10,**extra):
+        m={"message_id":mid,"chat":{"id":-5,"type":"supergroup","title":"Ani World"},
+           "from":{"id":uid,"first_name":"New"},"text":text}
+        m.update(extra); return m
+    def test_episode_leak_patterns_and_safe_text(self):
+        self.assertTrue(main.copyright_reason("ep 12 download link bhejo"))
+        self.assertTrue(main.copyright_reason("gogo anime dot io par dekho"))
+        self.assertTrue(main.copyright_reason("watch anime online free yahan"))
+        self.assertEqual(main.copyright_reason("kal episode 12 aayega, excited!"),"")
+        self.assertEqual(main.copyright_reason("episode 12 discussion 720p mein dekha"),"")
+        self.assertEqual(main.copyright_reason("official site par dekho"),"")
+    def test_msg_level_check_filename_entity_forward(self):
+        self.assertTrue(main.copyright_reason_msg(
+            {"document":{"file_name":"Show.S01E02.720p.mkv"}}))
+        self.assertTrue(main.copyright_reason_msg(
+            {"text":"dekho","entities":[{"url":"https://nyaa"+".si/view/1"}]}))
+        self.assertTrue(main.copyright_reason_msg(
+            {"forward_origin":{"chat":{"username":"gogoanime_official"}}}))
+        self.assertEqual(main.copyright_reason_msg({"text":"nice episode tha"}),"")
+    def test_group_copyright_delete_strike_owner_alert(self):
+        main.handle(self.msg("ep 12 download link"),self.c)
+        self.assertIn("deleteMessage",[m for m,_ in self.calls])
+        owner=[kw for m,kw in self.calls if m=="sendMessage" and kw.get("chat_id")==7]
+        self.assertTrue(any("Copyright block" in kw.get("text","") for kw in owner))
+        self.assertNotIn("download link",owner[-1]["text"])  # content forward nahi
+    def test_channel_post_alert_has_delete_button(self):
+        main.handle_channel_post({"message_id":44,
+            "chat":{"id":-1001,"type":"channel","title":"News"},
+            "text":"ep 9 download link"},self.c)
+        owner=[kw for m,kw in self.calls if m=="sendMessage" and kw.get("chat_id")==7]
+        kb=str(owner[-1].get("reply_markup",""))
+        self.assertIn("m:dmdel:-1001:44",kb)
+    def test_secure_preset_extra_locks_and_honest_limit(self):
+        main.apply_secure_preset(self.c,-5,7)
+        for kind in ("url","forward","inline","contact","poll","location"):
+            self.assertIn(kind,main.locked_types(self.c,-5))
+        text,kb=main.menu_page("copyright",self.c,-5,{"id":7},is_admin_user=True)
+        self.assertIn("100% guarantee koi bot nahi",text)
+        self.assertNotIn("encrypted backups",main.main_menu_text())
+
+    def test_daily_report_auto_once_and_owner_command(self):
+        import time as _t
+        now=int(_t.time())
+        # aaj 10 baje IST ka epoch banao
+        ist=now+19800; midnight=ist-(ist%86400); ten_ist=midnight-19800+10*3600
+        self.assertTrue(main.sweep_daily_report(self.c,ten_ist))
+        self.assertFalse(main.sweep_daily_report(self.c,ten_ist+60))  # dobara nahi
+        owner=[kw for m,kw in self.calls if m in ("sendMessage","sendPhoto")
+               and kw.get("chat_id")==7]
+        self.assertTrue(owner)
+        self.assertIn("Daily Owner Report",main.daily_report_text(self.c,ten_ist))
+        self.assertIn("dailyreport",[c for c,_ in main.OWNER_CMDS])
+        self.assertNotIn("/dailyreport",main.commands_text())
+    def test_zombie_sweep_weekly_baseline_then_clean(self):
+        main.record_chat(self.c,{"id":-5,"type":"supergroup","title":"Ani World"},
+                         bot_status="administrator")
+        main.upsert_member(self.c,-5,{"id":42,"first_name":"Gone"},status="member")
+        now=2000000000
+        self.assertEqual(main.sweep_zombie_cleanup(self.c,now),0)  # baseline
+        main.api=lambda m,**kw:(self.calls.append((m,kw)),
+            {"ok":True,"result":{"status":"left","user":{"id":42}}})[1]
+        self.assertEqual(main.sweep_zombie_cleanup(self.c,now+8*86400),1)
+        self.assertIsNone(main.member_row(self.c,-5,42))

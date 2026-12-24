@@ -354,7 +354,7 @@ def set_lock(conn, chat_id, kind, on):
 SECURE_PRESET={"antilink":"on","captcha":"on","welcome":"on","clean":"on",
   "night":"on","night_hours":"23-7","slow":"5","copyright":"on",
   "mediaguard":"on","fsub":"on","protect":"on","block_action":"delete"}
-SECURE_LOCKS=["url","forward","inline","contact"]
+SECURE_LOCKS=["url","forward","inline","contact","poll","location"]
 def apply_secure_preset(conn, chat_id, actor=0):
     """Ek tap: saari automation ON. Baad mein har toggle button/command se badal sakte ho."""
     for k,v in SECURE_PRESET.items(): set_setting(conn,chat_id,k,v)
@@ -366,7 +366,7 @@ def apply_secure_preset(conn, chat_id, actor=0):
       "✅ Flood/duplicate/raid guard (hamesha auto) · 🌙 Night 23-7 IST · 🐌 Slow 5s",
       "✅ © Copyright/piracy guard · Media guard · Force-subscribe (@AniWorldUpdates)",
       "✅ Channel post protection (forward/save band, jahan Telegram allow kare)",
-      "🔒 Locks: links, forwards, inline results, contacts",
+      "🔒 Locks: links, forwards, inline, contacts, polls, location",
       "Manual override: Settings/Security buttons ya commands se kabhi bhi badlo."]
 def message_lock_kind(msg):
     """Which lock type this message matches, or ''."""
@@ -587,7 +587,19 @@ def add_warn(conn, chat_id, user_id, delta=1):
 # Chhoti original piracy-pattern list: torrent/magnet + jaane-maane piracy domains.
 COPYRIGHT_DOMAINS = ("thepiratebay","piratebay","1337x","rarbg","torrentgalaxy",
   "yts.mx","yts.lt","nyaa.si","fmovies","123movies","soap2day","putlocker",
-  "gomovies","yesmovies","kissasian","gogoanime","9anime","aniwatch","zoro.to")
+  "gomovies","yesmovies","kissasian","gogoanime","9anime","aniwatch","zoro.to",
+  "animepahe","hianime","aniwave","kickassanime","animekai","animesuge",
+  "wcostream","kimcartoon","sflix","hdtoday","cineb","lookmovie",
+  "flixtor","eztv","limetorrents","torlock","zooqle","btdig",
+  "solidtorrents","anidex","tokyotosho","subsplease","erai-raws","horriblesubs")
+# File-host sirf episode/download context ke saath block (legit drive link safe)
+FILE_HOSTS = ("drive.google","mega.nz","mediafire","terabox","pixeldrain","gofile.io","filemoon","streamtape","doodstream","vidcloud","upcloud","mixdrop","voe.sx","filelions","anonfiles","bayfiles")
+def _squash(text):
+    """Obfuscated link pakdo: spaced/dot/hxxp/zero-width form saaf karo."""
+    t=(text or "").lower().replace("hxxp","http")
+    t=re.sub(r"[\u200b-\u200d\ufeff]","",t)
+    t=re.sub(r"\s*(\[dot\]|\(dot\)|\bdot\b)\s*",".",t)
+    return re.sub(r"[^a-z0-9.:/?=&_-]","",t)
 def copyright_reason(text, allowed=()):
     """Piracy/copyrighted-content link pattern mile to label, warna ''. /allow exempt."""
     low=(text or "").lower()
@@ -597,9 +609,40 @@ def copyright_reason(text, allowed=()):
         return any(a and (a in token or token in a or a in low) for a in allowed)
     if "magnet:?xt=" in low and not exempt("magnet"): return "magnet link"
     if re.search(r"\.torrent\b", low) and not exempt("torrent"): return "torrent file"
+    squashed=_squash(low)
     for d in COPYRIGHT_DOMAINS:
-        if d in low and not exempt(d): return f"piracy site ({d})"
+        if (d in low or _squash(d) in squashed) and not exempt(d):
+            return f"piracy site ({d})"
+    # episode leak patterns
+    if re.search(r"\b(ep|episode|eps)\s*\.?\s*\d+\b.{0,30}\b(download|leak|link)\b", low) \
+            or re.search(r"\b(download|leaked|leak)\b.{0,30}\b(ep|episode|anime|movie)\b", low) \
+            or re.search(r"\bwatch\b.{0,20}\b(anime|episode|movie)\b.{0,20}\bfree\b", low):
+        if not exempt("episode"): return "episode leak/download"
+    if any(h in low or _squash(h) in squashed for h in FILE_HOSTS) \
+            and re.search(r"\b(ep|episode|anime|movie|download|leak|480p|720p|1080p|mkv|mp4)\b", low) \
+            and not exempt("file-host"):
+        return "file-host episode share"
+    if (re.search(r"\bs\d{1,2}e\d{1,3}\b.{0,25}\b(mkv|mp4|avi|480p|720p|1080p|web-dl|bluray)\b", low) \
+            or re.search(r"\b(ep|episode)\s*\.?\s*\d+\b.{0,25}\b(mkv|mp4|avi)\b", low)) \
+            and not exempt("episode"):
+        return "episode media file"
+    if re.search(r"\b(torrent|magnet)\b.{0,20}\b(download|link)\b", low) \
+            and not exempt("torrent"):
+        return "torrent download"
     return ""
+def copyright_reason_msg(msg, allowed=()):
+    """Text + caption + link entities + file name + forward source check."""
+    parts=[msg.get("text","") or "", msg.get("caption","") or ""]
+    for ent in (msg.get("entities") or []) + (msg.get("caption_entities") or []):
+        if ent.get("url"): parts.append(ent["url"])
+    for key in ("document","video","audio","animation"):
+        name=(msg.get(key) or {}).get("file_name","")
+        if name: parts.append(name)
+    origin=msg.get("forward_origin") or {}
+    fwd_chat=origin.get("chat") or msg.get("forward_from_chat") or {}
+    for field in ("username","title"):
+        if fwd_chat.get(field): parts.append(str(fwd_chat[field]))
+    return copyright_reason(" ".join(parts), allowed)
 def parse_channel_ref(text):
     """'@name' | '-100123' | 'https://t.me/name' -> '@name' ya int id, warna ''."""
     t=(text or "").strip()
@@ -1006,8 +1049,9 @@ COMMANDS = [
     ("ungban", "Global ban hatao (sirf owner)"),
     ("gbans", "Global ban list (sirf owner)"),
     ("appeals", "Appeals dekho (sirf owner)"),
+    ("dailyreport", "Aaj ki owner report (sirf owner)"),
 ]
-_OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals"}
+_OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals", "dailyreport"}
 _EVERYONE = {"start","help","commands","about","info","rules","id",
   "member","whois","report","dmca","notes","get","filters","locks",
   "locktypes","stats","appeal","connect","disconnect","community","entertainment","ping"}
@@ -1072,7 +1116,7 @@ def main_menu_text():
         "│ 🧠 AI safety checks for text and captions\n"
         "│ ⚔️ Raid and unusual-join monitoring\n"
         "│ ⚖️ Moderation and security audit logs\n"
-        "│ 🔐 Owner reports and encrypted backups\n"
+        "│ 🔐 Owner reports and automatic backups\n"
         "╰──────────────────\n\n"
         "Ordinary photos, videos, GIFs, documents and other normal media are "
         "not blanket-deleted. AI Guard checks text and captions; it does not "
@@ -1478,10 +1522,11 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
     if page == "copyright":
         fwd = "forward" in locked_types(conn, chat_id)
         return card("© Copyright Protection", [
-            f"{_tick(conn,chat_id,'copyright')} Copyright guard — piracy/torrent/magnet links delete + strike",
+            f"{_tick(conn,chat_id,'copyright')} Copyright guard — piracy/torrent/magnet/episode-leak delete + strike + owner alert",
             f"{_tick(conn,chat_id,'mediaguard','off')} Media guard — duplicate media repost delete",
             f"{'🔒' if fwd else '🔓'} Forward lock — {'ON' if fwd else 'OFF'} (/lock forward)",
-            "Report: message par reply karke /dmca reason",
+            "Report: message par reply karke /dmca reason (owner ko delete button jayega)",
+            "Sach: pattern guard hai — 100% guarantee koi bot nahi de sakta, screenshot rokna Telegram par hai.",
             "Exempt domain: /allow example.com · Approved/admin exempt"]), _kb([
             [_btn(f"{_tick(conn,chat_id,'copyright')} Copyright guard", "m:togcr:copyright"),
              _btn(f"{_tick(conn,chat_id,'mediaguard','off')} Media guard", "m:togcr:mediaguard")],
@@ -1536,6 +1581,61 @@ def sweep_scheduled(conn, now=None):
               protect_content=get_setting(conn,chat_id,"protect","off")=="on")
         log_admin(f"Scheduled post #{post_id} -> {channel} {'ok' if _ok(r) else 'FAIL'}",
                   conn,chat_id,0,0,"schedule")
+
+def daily_report_text(conn, now=None):
+    """Owner daily summary: Amane akela owner, bots saara kaam karte hain."""
+    now=int(now or time.time()); day=now-86400
+    q=lambda sql,*a: conn.execute(sql,a).fetchone()[0]
+    acts=conn.execute("SELECT action,COUNT(*) FROM audit WHERE ts>? "
+                      "GROUP BY action ORDER BY COUNT(*) DESC LIMIT 6",(day,)).fetchall()
+    lines=owner_stats_lines(conn)+[
+      f"📅 Pichhle 24h actions: {', '.join(f'{a} {n}' for a,n in acts) or 'koi nahi'}",
+      f"© Copyright blocks 24h: {q('SELECT COUNT(*) FROM audit WHERE ts>? AND detail LIKE ?',day,'%copyright%')}",
+      f"😴 Inactive members (30 din se nahi dikhe): {q('SELECT COUNT(*) FROM members WHERE last_seen<? AND status=?',now-30*86400,'member')}",
+      "Sab automation chal raha hai — welcome/captcha, guard, night/slow, "
+      "scheduled posts, clean join/leave, backup. Manual override: /panel buttons."]
+    return card("📋 Daily Owner Report — Ani World", lines)
+def sweep_daily_report(conn, now=None):
+    """Roz subah 9 baje IST ke baad ek baar owner ko summary (auto)."""
+    now=int(now or time.time())
+    ist=time.gmtime(now+19800)
+    if ist.tm_hour < 9 or not OWNER_ID: return False
+    today=time.strftime("%Y-%m-%d",ist)
+    if get_setting(conn,0,"daily_report_date","")==today: return False
+    set_setting(conn,0,"daily_report_date",today)
+    send(OWNER_ID,daily_report_text(conn,now),reply=False,
+         reply_markup=_kb([[_btn("👑 Owner Panel","m:owner")],HOME_ROW]),banner="owner")
+    record_audit(conn,0,0,OWNER_ID,"daily-report","Daily owner summary bheja")
+    return True
+def sweep_zombie_cleanup(conn, now=None):
+    """Weekly auto: recorded left/deleted members ke records saaf (bot admin chats)."""
+    now=int(now or time.time())
+    last=int(get_setting(conn,0,"zombie_sweep_ts","0") or 0)
+    if not last:
+        set_setting(conn,0,"zombie_sweep_ts",str(now)); return 0
+    if now-last < 7*86400: return 0
+    set_setting(conn,0,"zombie_sweep_ts",str(now))
+    cleaned=0
+    for ch in known_chats(conn,limit=50):
+        if ch["type"] not in ("group","supergroup") or ch["bot_status"]!="administrator":
+            continue
+        rows=conn.execute("SELECT user_id FROM members WHERE chat_id=? AND status='member' "
+                          "LIMIT 100",(ch["chat_id"],)).fetchall()
+        for (member_id,) in rows:
+            reason=zombie_reason({"user_id":member_id},
+                api("getChatMember",chat_id=ch["chat_id"],user_id=member_id))
+            if reason:
+                if reason=="deleted account":
+                    api("banChatMember",chat_id=ch["chat_id"],user_id=member_id)
+                conn.execute("DELETE FROM members WHERE chat_id=? AND user_id=?",
+                             (ch["chat_id"],member_id)); cleaned+=1
+        conn.commit()
+    if cleaned:
+        record_audit(conn,0,0,0,"zombies-auto",f"Weekly zombie cleanup: {cleaned} records")
+        if OWNER_ID:
+            send(OWNER_ID,f"🧟 Weekly zombie cleanup: {cleaned} left/deleted records saaf ho gaye.",
+                 reply=False,reply_markup=_kb([HOME_ROW]))
+    return cleaned
 
 def _handle(msg, conn, edited=False):
     chat = msg.get("chat", {}); chat_id = chat.get("id")
@@ -1637,12 +1737,15 @@ def _handle(msg, conn, edited=False):
     if chat.get("type") in ("group","supergroup") and uid != OWNER_ID \
             and not msg.get("new_chat_members") and not text.startswith("/") \
             and not is_approved(conn,chat_id,uid) and not is_admin(chat_id,uid):
-        content=text or msg.get("caption","") or ""
-        if content and get_setting(conn,chat_id,"copyright","on")=="on":
-            creason=copyright_reason(content, allowed_domains(conn,chat_id))
+        if get_setting(conn,chat_id,"copyright","on")=="on":
+            creason=copyright_reason_msg(msg, allowed_domains(conn,chat_id))
             if creason:
                 api("deleteMessage",chat_id=chat_id,message_id=msg.get("message_id"))
                 guard_strike(conn,chat_id,user,f"copyright ({creason})")
+                if OWNER_ID:
+                    send(OWNER_ID,f"© Copyright block: chat {chat_id}, user {uid}, "
+                         f"reason {creason}. Message delete + strike ho gaya.",
+                         reply=False,reply_markup=_kb([HOME_ROW]))
                 return
         if _media_dup and get_setting(conn,chat_id,"mediaguard","off")=="on":
             api("deleteMessage",chat_id=chat_id,message_id=msg.get("message_id"))
@@ -1756,6 +1859,12 @@ def _handle(msg, conn, edited=False):
         else:
             t, kb = menu_page("owner", conn, chat_id, user, is_admin_user=True)
             send(chat_id, t, reply_markup=kb, banner="owner")
+    elif cmd == "/dailyreport":
+        if uid != OWNER_ID:
+            send(chat_id, "Owner only.")
+        else:
+            send(chat_id, daily_report_text(conn), banner="owner",
+                 reply_markup=_kb([[_btn("👑 Owner Panel","m:owner")],HOME_ROW]))
     elif cmd == "/backup":
         if uid != OWNER_ID:
             send(chat_id,"Owner only.")
@@ -2578,13 +2687,17 @@ def handle_channel_post(msg, conn):
     """Channel post audit; piracy pattern mile to owner ko alert (auto-delete nahi)."""
     chat=msg.get("chat") or {}; chat_id=chat.get("id")
     if not chat_id: return
-    text=msg.get("text","") or msg.get("caption","") or ""
     record_chat(conn, chat)
     record_audit(conn,chat_id,0,0,"channel-post","")  # post content store nahi hota
-    reason=copyright_reason(text)
-    if reason and OWNER_ID:
-        send(OWNER_ID,f"© Channel alert {chat.get('title','')} ({chat_id}): {reason} — post check karo.",
-             reply=False,reply_markup=_kb([HOME_ROW]))
+    reason=copyright_reason_msg(msg)
+    fid=media_unique_id(msg)
+    dup=record_media(conn,chat_id,fid,0,msg.get("message_id")) if fid else False
+    if (reason or dup) and OWNER_ID:
+        why=reason or "duplicate media repost"
+        send(OWNER_ID,f"© Channel alert {chat.get('title','')} ({chat_id}): {why} — post check karo.",
+             reply=False,reply_markup=_kb([
+               [_btn("🗑️ Post Delete Karo",f"m:dmdel:{chat_id}:{msg.get('message_id')}")],
+               HOME_ROW]))
 def handle_my_chat_member(upd, conn):
     """Bot group mein admin bante hi Secure All auto ON + notice (manual override buttons)."""
     chat=upd.get("chat") or {}; chat_id=chat.get("id")
@@ -2617,7 +2730,7 @@ def main():
     print("[Sentinel] polling started", flush=True)
     offset = 0; last_backup = 0
     while True:
-        try: sweep_captcha(conn); sweep_scheduled(conn)
+        try: sweep_captcha(conn); sweep_scheduled(conn); sweep_daily_report(conn); sweep_zombie_cleanup(conn)
         except Exception as e: print(f"[sweep] {e}",flush=True)
         if BACKUP_INTERVAL_HOURS>0 and time.time()-last_backup >= BACKUP_INTERVAL_HOURS*3600:
             try:

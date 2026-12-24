@@ -28,9 +28,13 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   per-chat command disable/enable (core commands lockout-proof).
 
 ### 2. © Copyright-free protection
-- **Copyright guard** (`/copyright on|off`, default on): piracy/torrent/magnet
-  link patterns delete + strike ladder + audit log. `/allow domain` se exempt,
-  admin/approved exempt.
+- **Copyright guard** (`/copyright on|off`, default on): piracy/torrent/magnet,
+  episode-leak/download, obfuscated links (spaced/dot/hxxp), file-host episode
+  share, episode media file name, link entities aur forward source — sab check,
+  delete + strike ladder + audit log + owner alert (content forward nahi hota).
+  `/allow domain` se exempt, admin/approved exempt.
+  Sach: ye pattern guard hai — 100% copyright guarantee koi bot nahi de sakta;
+  screenshot/screen-record rokna Telegram par hai.
 - **DMCA report**: message par reply karke `/dmca reason` — owner ko report
   **🗑️ Message Delete** button ke saath jati hai.
 - **Media guard** (`/mediaguard on|off`): same media (`file_unique_id`) dobara
@@ -69,15 +73,20 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 - **🛡️ Secure All** (`/secure` ya Admin Panel button): ek tap mein
   anti-link/captcha/welcome/clean/night 23-7 IST/slow 5s/copyright+media
   guard/force-subscribe (@AniWorldUpdates)/post protection ON + locks
-  (links, forwards, inline, contacts). Bot group mein admin bante hi ye
-  preset auto lag jata hai; har setting baad mein button/command se manual
-  badal sakte ho. Channel posts audit log mein jate hain, piracy pattern
-  par owner alert.
+  (links, forwards, inline, contacts, polls, location). Bot group mein admin
+  bante hi ye preset auto lag jata hai; har setting baad mein button/command se
+  manual badal sakte ho. Channel posts audit log mein jate hain; piracy pattern
+  ya duplicate media par owner alert **🗑️ Post Delete** button ke saath.
 
 ### 4. ⚙️ Automation
 - Night mode (IST), slow mode, clean join/leave messages, scheduled channel
   posts, auto backup (integrity-checked SQLite snapshot + rotation, owner
   `/backup` file DM mein), audit log + optional `ADMIN_LOG_CHAT_ID` channel.
+- **Ek owner, baaki sab bot**: Amane akela owner hai, dusra admin zaruri nahi —
+  welcome+CAPTCHA, rules, notes/filters auto-reply, approvals, member details,
+  stats, pin/unpin sab bot sambhalta hai. **Daily owner report** roz subah
+  9 baje IST ke baad auto DM (`/dailyreport` se kabhi bhi), **weekly zombie
+  cleanup** auto (left/deleted records), manual override hamesha /panel buttons se.
 - **Professional banner look**: har reply — command, menu, moderation, error,
   automated notice, owner/audit report — upar category banner picture
   (home/security/management/channel/copyright/entertainment/help/owner/
@@ -94,13 +103,13 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   Channel, © Copyright — sab button se on/off. PM `/connect` ke baad panel
   buttons PM se group par kaam karte hain.
 - **Bot profile auto-set on startup**: name, about/description, short
-  description aur poora command menu (99 commands,
+  description aur poora command menu (100 commands,
   default/private/group/admin scopes; owner commands sirf owner chat scope mein). Bot ki apni profile photo sirf
   BotFather se lagti hai (`/setuserpic`); logo `assets_data.py` mein embedded
   hai. Welcome banner + `/about` logo photo ke saath, photo na mile to text
   fallback. Replies threaded hain.
 
-## Commands (99)
+## Commands (100)
 
 ### 👤 Sab ke liye
 | Command | Kaam |
@@ -227,6 +236,7 @@ hata sakta hai.
 | `/ungban` | Global ban hatao (sirf owner) |
 | `/gbans` | Global ban list (sirf owner) |
 | `/appeals` | Appeals dekho (sirf owner) |
+| `/dailyreport` | Aaj ki owner report (sirf owner) |
 
 ## Setup
 1. BotFather mein bot banao (`/newbot`), token lo. Group Privacy **off** karo
