@@ -94,126 +94,139 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   Channel, © Copyright — sab button se on/off. PM `/connect` ke baad panel
   buttons PM se group par kaam karte hain.
 - **Bot profile auto-set on startup**: name, about/description, short
-  description aur poora command menu (98 commands,
-  default/private/group/admin scopes). Bot ki apni profile photo sirf
+  description aur poora command menu (99 commands,
+  default/private/group/admin scopes; owner commands sirf owner chat scope mein). Bot ki apni profile photo sirf
   BotFather se lagti hai (`/setuserpic`); logo `assets_data.py` mein embedded
   hai. Welcome banner + `/about` logo photo ke saath, photo na mile to text
   fallback. Replies threaded hain.
 
-## Commands (98)
+## Commands (99)
 
 ### 👤 Sab ke liye
 | Command | Kaam |
 |---|---|
-| `/start` | Bot shuru karo - welcome banner + menu |
-| `/help` | Saare commands ki list |
-| `/commands` | Saare commands ki list |
-| `/about` | Bot ke baare mein information |
-| `/info` | Bot ke baare mein information |
-| `/rules` | Group rules dekho |
-| `/community` | Ani World ke 3 channel + 3 group |
+| `/start` | Menu kholo |
+| `/help` | Madad + menu |
+| `/commands` | Saare commands (short mein) |
+| `/about` | Bot ke baare mein |
+| `/info` | Bot ke baare mein |
+| `/rules` | Group ke rules dekho |
+| `/id` | Apni + chat ki ID dekho |
+| `/member` | Member ki jaankari (reply karo) |
+| `/whois` | Member ki jaankari (reply karo) |
+| `/report` | Admin ko report (reply karo) |
+| `/dmca` | Copyright report (reply karo) |
+| `/notes` | Saved notes dekho |
+| `/get` | Note kholo: /get naam |
+| `/filters` | Auto-reply words dekho |
+| `/locks` | Band cheezein dekho |
+| `/locktypes` | Kya-kya band ho sakta hai |
+| `/stats` | Group ki stats dekho |
+| `/appeal` | Ban hatane ki appeal bhejo |
+| `/connect` | PM se group chalao |
+| `/community` | Ani World channels + groups |
 | `/entertainment` | Game + music bots |
-| `/id` | Chat ID + User ID (profile photo ke saath) |
-| `/member` | Member details (reply karke) |
-| `/whois` | Member details (reply karke) |
-| `/report` | Message par reply karke admin ko report |
-| `/dmca` | Copyright report - message par reply karke /dmca reason |
-| `/notes` | Saved notes ki list |
-| `/get` | Note kholo - /get naam ya #naam |
-| `/filters` | Auto-reply filters ki list |
-| `/locks` | Locked content types dekho |
-| `/locktypes` | Lock ho sakne wale types |
-| `/stats` | Group / apni stats dekho |
-| `/appeal` | Ban appeal bhejo - /appeal reason |
-| `/connect` | PM se group manage - /connect chat_id |
-| `/disconnect` | PM group connection hatao |
+| `/disconnect` | PM connection band karo |
+| `/ping` | Bot online hai ya nahi |
 
-Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/ping`,
-`/admins` = admin list.
+Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/admins` = admin list.
+
+Har command ki short description `/commands` mein milti hai. Owner commands
+(👑) alag hain — sirf owner ko dikhte hain, baki sab ke liye user + admin
+commands hain, taaki koi bhi apne group mein bot add karke use kar sake.
 
 ### 🛡️ Admin (group mein, ya PM `/connect` ke baad)
 | Command | Kaam |
 |---|---|
-| `/save` | Admin: note save karo - /save naam text |
-| `/clearnote` | Admin: note delete karo |
-| `/filter` | Admin: auto-reply filter - /filter word reply |
-| `/stop` | Admin: filter hatao - /stop word |
-| `/lock` | Admin: content lock - /lock sticker |
-| `/unlock` | Admin: content unlock - /unlock sticker |
-| `/setrules` | Admin: group rules set karo |
-| `/welcome` | Admin: welcome on|off |
-| `/setwelcome` | Admin: welcome message set karo |
-| `/goodbye` | Admin: goodbye on|off |
-| `/setgoodbye` | Admin: goodbye message set karo |
-| `/warn` | Admin: warn do (reply) - 3 warn = 1h mute |
-| `/unwarn` | Admin: ek warn hatao (reply) |
-| `/mute` | Admin: mute karo (reply) |
-| `/tmute` | Admin: timed mute - reply + /tmute 2h |
-| `/unmute` | Admin: unmute karo (reply) |
-| `/ban` | Admin: ban karo (reply) |
-| `/tban` | Admin: timed ban - reply + /tban 3d |
-| `/kick` | Admin: kick karo (reply) |
-| `/unban` | Admin: unban karo (reply) |
-| `/purge` | Admin: reply se yahan tak messages delete |
-| `/members` | Admin: recorded members list |
-| `/logs` | Admin: recent admin/guard log |
-| `/raidmode` | Admin: raid mode on|off|status |
-| `/settings` | Admin: guard settings dekho |
-| `/secure` | Admin: ek tap Secure All preset - saari automation ON |
-| `/antilink` | Admin: anti-link on|off |
-| `/captcha` | Admin: captcha on|off |
-| `/night` | Admin: night mode - /night 23-7 ya off |
-| `/slow` | Admin: slow mode - /slow 10 ya off |
-| `/clean` | Admin: join/leave message clean on|off |
-| `/allow` | Admin: link allowlist - /allow youtube.com |
-| `/unallow` | Admin: allowlist se hatao |
-| `/allowlist` | Admin: allowed domains dekho |
-| `/approve` | Admin: approve karo (reply/id) - guard se chhoot |
-| `/unapprove` | Admin: approval hatao (reply/id) |
-| `/approved` | Admin: approved members list |
-| `/pin` | Admin: message pin karo (reply) |
-| `/unpin` | Admin: unpin karo (reply ya /unpin all) |
-| `/pinned` | Admin: pinned message dekho |
-| `/promote` | Admin: admin banao (reply/id) + optional title |
-| `/demote` | Admin: admin hatao (reply/id) |
-| `/title` | Admin: custom title set karo (reply) - /title naam |
-| `/zombies` | Admin: deleted/left recorded members - /zombies clean |
-| `/blockword` | Admin: word block karo - /blockword word |
-| `/unblockword` | Admin: blocked word hatao |
-| `/blocklist` | Admin: blocked words + action dekho |
-| `/blockaction` | Admin: block action - delete|warn|mute|ban |
-| `/disable` | Admin: command band karo - /disable notes |
-| `/enable` | Admin: command chalu karo - /enable notes |
-| `/disabled` | Admin: band commands list |
-| `/invite` | Admin: invite link banao - /invite [hours] |
-| `/newfed` | Admin: federation banao - /newfed naam |
-| `/joinfed` | Admin: federation join karo - /joinfed fed_id |
-| `/leavefed` | Admin: federation chhodo |
-| `/fedinfo` | Admin: federation info - /fedinfo [fed_id] |
-| `/fban` | Admin: federation ban (reply/id) - sab fed groups block |
-| `/unfban` | Admin: federation ban hatao (reply/id) |
-| `/fbans` | Admin: federation ban list |
-| `/setchannel` | Admin: channel jodo - /setchannel @username ya id |
-| `/channel` | Admin: channel info - /channel info ya /channel post text |
-| `/channelstats` | Admin: channel title + members count |
-| `/post` | Admin: channel par post - /post text (reply = media copy) |
-| `/schedule` | Admin: channel post schedule - /schedule 2h text ya 18:30 text |
-| `/scheduled` | Admin: pending scheduled channel posts |
-| `/unschedule` | Admin: scheduled post hatao - /unschedule id |
-| `/fsub` | Admin: force-subscribe on|off - pehle channel join, phir chat |
-| `/protect` | Admin: channel post protection on|off (forward/save band) |
-| `/copyright` | Admin: copyright guard on|off - piracy links block |
-| `/mediaguard` | Admin: duplicate media guard on|off |
+| `/save` | Note save karo: /save naam text |
+| `/clearnote` | Note delete karo |
+| `/filter` | Auto-reply set karo |
+| `/stop` | Auto-reply band karo |
+| `/lock` | Cheez band karo: /lock sticker |
+| `/unlock` | Cheez kholo: /unlock sticker |
+| `/setrules` | Group rules likho |
+| `/welcome` | Welcome on/off karo |
+| `/setwelcome` | Welcome message likho |
+| `/goodbye` | Goodbye on/off karo |
+| `/setgoodbye` | Goodbye message likho |
+| `/warn` | Warning do (reply karo) |
+| `/unwarn` | Ek warning hatao |
+| `/mute` | Bolna band karo (reply karo) |
+| `/tmute` | Kuch der mute: /tmute 2h |
+| `/unmute` | Mute hatao |
+| `/ban` | Group se bahar karo |
+| `/tban` | Kuch der ban: /tban 3d |
+| `/kick` | Baharkar wapas aane do |
+| `/unban` | Ban hatao |
+| `/purge` | Bahut saare message delete karo |
+| `/members` | Members ki list dekho |
+| `/logs` | Admin kaam ka log dekho |
+| `/raidmode` | Raid mode on/off karo |
+| `/settings` | Saari settings dekho |
+| `/secure` | Ek tap mein full security ON |
+| `/antilink` | Link band/chalu karo |
+| `/captcha` | Naye member check on/off |
+| `/night` | Raat ko chat band: /night 23-7 |
+| `/slow` | Slow chat: /slow 10 |
+| `/clean` | Join/leave message saaf karo |
+| `/allow` | Link allow karo: /allow site.com |
+| `/unallow` | Allowed link hatao |
+| `/allowlist` | Allowed links dekho |
+| `/approve` | Bharosemand member banao |
+| `/unapprove` | Bharosa hatao |
+| `/approved` | Bharosemand members dekho |
+| `/pin` | Message upar chipkao |
+| `/unpin` | Pin hatao |
+| `/pinned` | Pinned message dekho |
+| `/promote` | Admin banao |
+| `/demote` | Admin hatao |
+| `/title` | Admin ka title likho |
+| `/zombies` | Deleted/left members saaf karo |
+| `/blockword` | Word band karo |
+| `/unblockword` | Band word kholo |
+| `/blocklist` | Band words dekho |
+| `/blockaction` | Band word par kya ho |
+| `/disable` | Command band karo |
+| `/enable` | Command chalu karo |
+| `/disabled` | Band commands dekho |
+| `/invite` | Invite link banao |
+| `/newfed` | Groups ka federation banao |
+| `/joinfed` | Federation join karo |
+| `/leavefed` | Federation chhodo |
+| `/fedinfo` | Federation ki jaankari |
+| `/fban` | Federation ke sab groups se ban |
+| `/unfban` | Federation ban hatao |
+| `/fbans` | Federation ban list dekho |
+| `/setchannel` | Channel jodo: /setchannel @naam |
+| `/channel` | Channel ki jaankari |
+| `/channelstats` | Channel members gino |
+| `/post` | Channel par post karo |
+| `/schedule` | Post baad ke liye rakho |
+| `/scheduled` | Rakhe hue posts dekho |
+| `/unschedule` | Rakha post hatao |
+| `/fsub` | Pehle channel join, phir chat |
+| `/protect` | Post forward/save band karo |
+| `/copyright` | Piracy link guard on/off |
+| `/mediaguard` | Duplicate media guard on/off |
 
-### 👑 Owner
+### 👑 Owner Panel (sirf owner)
+`/panel` ya 👑 Owner button: bot wale groups/channels ki list, stats,
+security alerts, moderation/audit logs, global bans, aur remote settings
+**sirf security ke liye** (anti-link/captcha/copyright/media/night/clean).
+Dusre groups ki chat content owner ko forward/surveil nahi hoti aur chhupa
+full control bhi nahi hai — owner ki nazar = alerts + logs + stats, chat
+padhna nahi. Group admin remote setting kabhi bhi badal sakta hai ya bot
+hata sakta hai.
+
+### 👑 Owner commands
 | Command | Kaam |
 |---|---|
-| `/panel` | Owner: bot panel + stats |
-| `/backup` | Owner: database backup lo |
-| `/gban` | Owner: global ban (reply) - har group block |
-| `/ungban` | Owner: global ban hatao (reply) |
-| `/gbans` | Owner: global ban list |
-| `/appeals` | Owner: pending ban appeals - /appeals done id |
+| `/panel` | Owner panel (sirf owner) |
+| `/backup` | Backup lo (sirf owner) |
+| `/gban` | Har group se ban (sirf owner) |
+| `/ungban` | Global ban hatao (sirf owner) |
+| `/gbans` | Global ban list (sirf owner) |
+| `/appeals` | Appeals dekho (sirf owner) |
 
 ## Setup
 1. BotFather mein bot banao (`/newbot`), token lo. Group Privacy **off** karo

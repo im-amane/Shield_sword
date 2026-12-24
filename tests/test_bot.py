@@ -108,7 +108,8 @@ class CommandsProfilePhoto(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         for c, d in main.COMMANDS:
             self.assertRegex(c, r"^[a-z0-9_]{1,32}$"); self.assertTrue(1 <= len(d) <= 256)
-            self.assertIn("/" + c, main.commands_text())
+            self.assertLessEqual(len(d), 48)  # short, samajh aane wali description
+            self.assertIn("/" + c, main.commands_text(is_owner=True))
         for needed in ("start","help","about","info","member","dmca","channel","copyright","rules","report","panel"):
             self.assertIn(needed, names)
     def test_register_bot_profile(self):
@@ -118,7 +119,10 @@ class CommandsProfilePhoto(unittest.TestCase):
             self.assertIn(m, methods)
         self.assertEqual(methods.count("setMyCommands"), 4)  # default+private+group+admins
         cmds = [kw for m, kw in self.calls if m == "setMyCommands"][0]["commands"]
-        self.assertEqual([c["command"] for c in cmds], main.COMMAND_NAMES)
+        # owner commands public menu mein nahi, alag owner scope mein jate hain
+        self.assertEqual([c["command"] for c in cmds],
+                         [c for c, _ in main.EVERYONE_CMDS + main.ADMIN_CMDS])
+        self.assertNotIn("panel", [c["command"] for c in cmds])
         self.assertEqual(main.BOT_USERNAME, "sentinel_bot")
     def test_help_about_unknown_replies_threaded(self):
         c = main.db()
@@ -719,7 +723,7 @@ class InlineCleanPanels(unittest.TestCase):
         main.handle(self.msg("/menu",uid=8,mid=12),self.c)
         self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
         self.assertLessEqual(len(main.COMMANDS),100)  # Telegram menu limit
-        self.assertEqual(len(main.COMMANDS),98)  # scope cleanup ke baad bhi 95
+        self.assertEqual(len(main.COMMANDS),99)
     def test_pm_connect_panel_buttons(self):
         main.set_connection(self.c,7,-5)
         self.cb("m:tog:antilink",chat_id=99,chat_type="private")
@@ -1010,3 +1014,69 @@ class BannerDesign(unittest.TestCase):
         main.edit_menu(msg,"© Copyright Guard\n──────────────────\nreport karo",
                        main.back_keyboard(),category="copyright")
         self.assertIn("editMessageCaption",[m for m,_ in self.calls])
+
+
+class OwnerPanel(unittest.TestCase):
+    """Owner: chats list/stats/alerts/logs/gban/remote security. Chat content nahi."""
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        main.OWNER_ID=7
+        main.api=lambda method,**kw:(self.calls.append((method,kw)),
+            {"ok":True,"result":{"username":"sentinel_bot","status":"administrator"}})[1]
+        self.c=main.db()
+        main.record_chat(self.c,{"id":-5,"type":"supergroup","title":"Ani World",
+                                 "username":"weare_sword"},bot_status="administrator")
+        main.record_chat(self.c,{"id":-1001,"type":"channel","title":"AniWorld Updates",
+                                 "username":"AniWorldUpdates"},bot_status="administrator")
+    def tearDown(self):
+        main.api=self.orig_api; main.OWNER_ID=self.orig_owner; main._REPLY_CTX.clear()
+    def cb(self,data,uid=7):
+        main.handle_callback({"id":"cb","data":data,
+            "from":{"id":uid,"first_name":"Amane"},
+            "message":{"message_id":50,"chat":{"id":7,"type":"private"}}},self.c)
+    def edits(self):
+        return [kw for m,kw in self.calls if m in ("editMessageText","editMessageCaption")]
+    def test_owner_hub_chats_stats_alerts_logs(self):
+        main.record_audit(self.c,-5,0,9,"guard","secret chat text yahan nahi dikhna chahiye")
+        main.add_gban(self.c,42,"spam")
+        for page,needed in (("owner","Owner Panel"),("ownerchats","Ani World"),
+                            ("ownerstats","Bot Stats"),("owneral","Security Alerts"),
+                            ("ownerlogs","Audit Logs"),("ownergbans","Global Bans"),
+                            ("ownercmds","Owner Commands")):
+            text,kb=main.menu_page(page,self.c,7,{"id":7},is_admin_user=True)
+            self.assertIn(needed,text,page)
+            self.assertNotIn("secret chat text",text,page)  # chat content kabhi nahi
+        text,_=main.menu_page("ownerchats",self.c,7,{"id":7},is_admin_user=True)
+        self.assertIn("AniWorld Updates",text)
+        # non-owner ko kuch nahi
+        for page in ("owner","ownerchats","owneral","ownerlogs","ownergbans"):
+            text,_=main.menu_page(page,self.c,7,{"id":99},is_admin_user=False)
+            self.assertIn("sirf owner",text,page)
+    def test_remote_security_only_and_owner_only(self):
+        self.cb("m:owntog:-5:antilink")
+        self.assertEqual(main.get_setting(self.c,-5,"antilink"),"off")
+        self.assertIn("Remote Security",self.edits()[-1]["text"])
+        # non-security setting remote se nahi badlegi
+        main.set_setting(self.c,-5,"welcome","on")
+        self.cb("m:owntog:-5:welcome")
+        self.assertEqual(main.get_setting(self.c,-5,"welcome"),"on")
+        # non-owner toggle nahi kar sakta
+        self.cb("m:owntog:-5:antilink",uid=99)
+        self.assertEqual(main.get_setting(self.c,-5,"antilink"),"off")
+        self.assertIn("sirf owner",self.edits()[-1]["text"])
+    def test_owner_unban_button_and_commands_split(self):
+        main.add_gban(self.c,42,"spam")
+        self.cb("m:ownungban:42")
+        self.assertFalse(main.is_gbanned(self.c,42))
+        public=main.commands_text()
+        self.assertIn("/secure — Ek tap mein full security ON",public)
+        self.assertNotIn("/panel",public)  # owner commands alag
+        self.assertIn("/panel",main.commands_text(is_owner=True))
+        self.assertIn("sirf bot owner",main.owner_commands_text())
+    def test_channel_post_content_not_stored(self):
+        main.handle_channel_post({"chat":{"id":-1002,"type":"channel","title":"News"},
+            "text":"private post content"},self.c)
+        detail=self.c.execute(
+            "SELECT detail FROM audit WHERE action='channel-post'").fetchone()[0]
+        self.assertEqual(detail,"")
+        self.assertTrue(any(ch["chat_id"]==-1002 for ch in main.known_chats(self.c)))

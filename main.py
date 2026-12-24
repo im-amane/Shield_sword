@@ -192,6 +192,8 @@ def db():
     conn.execute("CREATE TABLE IF NOT EXISTS scheduled_posts(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER,channel TEXT,text TEXT,due INTEGER,created_by INTEGER,done INTEGER DEFAULT 0)")
     conn.execute("CREATE TABLE IF NOT EXISTS media_seen(chat_id INTEGER,file_unique_id TEXT,user_id INTEGER,message_id INTEGER,ts INTEGER,PRIMARY KEY(chat_id,file_unique_id))")
     conn.execute("CREATE TABLE IF NOT EXISTS copyright_reports(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER,reporter INTEGER,target INTEGER,message_id INTEGER,reason TEXT,ts INTEGER,status TEXT DEFAULT 'pending')")
+    conn.execute("""CREATE TABLE IF NOT EXISTS chats(chat_id INTEGER PRIMARY KEY,title TEXT,
+      type TEXT,username TEXT,bot_status TEXT,first_seen INTEGER,last_seen INTEGER)""")
     conn.execute("CREATE TABLE IF NOT EXISTS appeals(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER,user_id INTEGER,reason TEXT,ts INTEGER,status TEXT DEFAULT 'pending')")
     return conn
 
@@ -209,6 +211,62 @@ def upsert_member(conn, chat_id, user, now=None, joined=False, count_msg=False, 
     conn.commit()
     return member_row(conn,chat_id,uid)
 
+def record_chat(conn, chat, bot_status=None, now=None):
+    """Bot wale group/channel ki sirf metadata (title/type/id) — chat content nahi."""
+    chat=chat or {}; chat_id=chat.get("id")
+    if not chat_id or chat.get("type") not in ("group","supergroup","channel"):
+        return None
+    now=int(now or time.time())
+    conn.execute("""INSERT INTO chats(chat_id,title,type,username,bot_status,first_seen,last_seen)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET
+      title=COALESCE(NULLIF(excluded.title,''),title), type=excluded.type,
+      username=COALESCE(NULLIF(excluded.username,''),username),
+      bot_status=COALESCE(excluded.bot_status,bot_status), last_seen=excluded.last_seen""",
+      (chat_id,chat.get("title",""),chat.get("type",""),chat.get("username",""),
+       bot_status,now,now))
+    conn.commit()
+    return chat_id
+def known_chats(conn, limit=30):
+    rows=conn.execute("""SELECT chat_id,title,type,username,bot_status,last_seen FROM chats
+      ORDER BY last_seen DESC LIMIT ?""",(limit,)).fetchall()
+    return [dict(zip(("chat_id","title","type","username","bot_status","last_seen"),r))
+            for r in rows]
+def chat_title(conn, chat_id):
+    r=conn.execute("SELECT title FROM chats WHERE chat_id=?",(chat_id,)).fetchone()
+    return (r[0] if r and r[0] else str(chat_id))
+SECURITY_ACTIONS=("guard","raid-warn","raid-mode","raidmode","gban","fban","dmca",
+  "dmca-delete","report","captcha-kick","blocklist","lock","fsub","mediaguard",
+  "bot-kick","owner-remote-setting")
+def audit_lines(conn, actions=None, limit=12):
+    """Moderation/audit log lines: time, action, chat, actor, target.
+    Chat ka content/detail yahan kabhi nahi dikhta (privacy)."""
+    if actions:
+        marks=",".join("?"*len(actions))
+        rows=conn.execute(f"""SELECT ts,chat_id,actor,target,action FROM audit
+          WHERE action IN ({marks}) ORDER BY id DESC LIMIT ?""",
+          (*actions,limit)).fetchall()
+    else:
+        rows=conn.execute("""SELECT ts,chat_id,actor,target,action FROM audit
+          ORDER BY id DESC LIMIT ?""",(limit,)).fetchall()
+    return [f"{time.strftime('%d %b %H:%M',time.gmtime(ts))} · {a} · "
+            f"{chat_title(conn,cid)[:28]} · actor {ac} → target {tg}"
+            for ts,cid,ac,tg,a in rows]
+def owner_stats_lines(conn):
+    q=lambda sql,*a: conn.execute(sql,a).fetchone()[0]
+    day=int(time.time())-86400
+    return [
+      f"👥 Groups: {q(chr(39).join(['SELECT COUNT(*) FROM chats WHERE type IN (','group',',','supergroup',')'])) if False else q("SELECT COUNT(*) FROM chats WHERE type IN ('group','supergroup')")}"
+      f" · 📢 Channels: {q("SELECT COUNT(*) FROM chats WHERE type='channel'")}",
+      f"👤 Members recorded: {q('SELECT COUNT(*) FROM members')}"
+      f" · Unique users: {q('SELECT COUNT(DISTINCT user_id) FROM members')}",
+      f"🛡️ Guard strikes: {q('SELECT COALESCE(SUM(count),0) FROM strikes')}"
+      f" · Audit 24h: {q('SELECT COUNT(*) FROM audit WHERE ts>?',day)}",
+      f"🚨 Reports: {q('SELECT COUNT(*) FROM reports')}"
+      f" · © Reports: {q('SELECT COUNT(*) FROM copyright_reports')}"
+      f" · Appeals pending: {q("SELECT COUNT(*) FROM appeals WHERE status='pending'")}",
+      f"⛔ Global bans: {q('SELECT COUNT(*) FROM gbans')}"
+      f" · ⏰ Scheduled pending: {q('SELECT COUNT(*) FROM scheduled_posts WHERE done=0')}",
+      f"🚨 Raid mode chats: {sum(1 for c in raid_guard.raid_until if raid_guard.in_raid(c))}"]
 def member_row(conn, chat_id, user_id):
     cur=conn.execute("SELECT chat_id,user_id,username,first_name,last_name,joined_at,last_seen,msg_count,status,verified FROM members WHERE chat_id=? AND user_id=?",(chat_id,user_id))
     r=cur.fetchone()
@@ -849,122 +907,131 @@ ABOUT = ("🛡️ Sentinel🛡️剣 — Ani World ka guardian\n"
     "Neeche button dabao, sab short mein milega.")
 # (command, description) - registered with setMyCommands, shown in Telegram command menu
 COMMANDS = [
-    ("start", "Bot shuru karo - welcome banner + menu"),
-    ("help", "Saare commands ki list"),
-    ("commands", "Saare commands ki list"),
-    ("about", "Bot ke baare mein information"),
-    ("info", "Bot ke baare mein information"),
-    ("rules", "Group rules dekho"),
-    ("id", "Chat ID + User ID (profile photo ke saath)"),
-    ("member", "Member details (reply karke)"),
-    ("whois", "Member details (reply karke)"),
-    ("report", "Message par reply karke admin ko report"),
-    ("dmca", "Copyright report - message par reply karke /dmca reason"),
-    ("notes", "Saved notes ki list"),
-    ("get", "Note kholo - /get naam ya #naam"),
-    ("filters", "Auto-reply filters ki list"),
-    ("locks", "Locked content types dekho"),
-    ("locktypes", "Lock ho sakne wale types"),
-    ("stats", "Group / apni stats dekho"),
-    ("appeal", "Ban appeal bhejo - /appeal reason"),
-    ("connect", "PM se group manage - /connect chat_id"),
-    ("community", "Ani World ke 3 channel + 3 group"),
+    ("start", "Menu kholo"),
+    ("help", "Madad + menu"),
+    ("commands", "Saare commands (short mein)"),
+    ("about", "Bot ke baare mein"),
+    ("info", "Bot ke baare mein"),
+    ("rules", "Group ke rules dekho"),
+    ("id", "Apni + chat ki ID dekho"),
+    ("member", "Member ki jaankari (reply karo)"),
+    ("whois", "Member ki jaankari (reply karo)"),
+    ("report", "Admin ko report (reply karo)"),
+    ("dmca", "Copyright report (reply karo)"),
+    ("notes", "Saved notes dekho"),
+    ("get", "Note kholo: /get naam"),
+    ("filters", "Auto-reply words dekho"),
+    ("locks", "Band cheezein dekho"),
+    ("locktypes", "Kya-kya band ho sakta hai"),
+    ("stats", "Group ki stats dekho"),
+    ("appeal", "Ban hatane ki appeal bhejo"),
+    ("connect", "PM se group chalao"),
+    ("community", "Ani World channels + groups"),
     ("entertainment", "Game + music bots"),
-    ("disconnect", "PM group connection hatao"),
-    ("save", "Admin: note save karo - /save naam text"),
-    ("clearnote", "Admin: note delete karo"),
-    ("filter", "Admin: auto-reply filter - /filter word reply"),
-    ("stop", "Admin: filter hatao - /stop word"),
-    ("lock", "Admin: content lock - /lock sticker"),
-    ("unlock", "Admin: content unlock - /unlock sticker"),
-    ("setrules", "Admin: group rules set karo"),
-    ("welcome", "Admin: welcome on|off"),
-    ("setwelcome", "Admin: welcome message set karo"),
-    ("goodbye", "Admin: goodbye on|off"),
-    ("setgoodbye", "Admin: goodbye message set karo"),
-    ("warn", "Admin: warn do (reply) - 3 warn = 1h mute"),
-    ("unwarn", "Admin: ek warn hatao (reply)"),
-    ("mute", "Admin: mute karo (reply)"),
-    ("tmute", "Admin: timed mute - reply + /tmute 2h"),
-    ("unmute", "Admin: unmute karo (reply)"),
-    ("ban", "Admin: ban karo (reply)"),
-    ("tban", "Admin: timed ban - reply + /tban 3d"),
-    ("kick", "Admin: kick karo (reply)"),
-    ("unban", "Admin: unban karo (reply)"),
-    ("purge", "Admin: reply se yahan tak messages delete"),
-    ("members", "Admin: recorded members list"),
-    ("logs", "Admin: recent admin/guard log"),
-    ("raidmode", "Admin: raid mode on|off|status"),
-    ("settings", "Admin: guard settings dekho"),
-    ("secure", "Admin: ek tap Secure All preset - saari automation ON"),
-    ("antilink", "Admin: anti-link on|off"),
-    ("captcha", "Admin: captcha on|off"),
-    ("night", "Admin: night mode - /night 23-7 ya off"),
-    ("slow", "Admin: slow mode - /slow 10 ya off"),
-    ("clean", "Admin: join/leave message clean on|off"),
-    ("allow", "Admin: link allowlist - /allow youtube.com"),
-    ("unallow", "Admin: allowlist se hatao"),
-    ("allowlist", "Admin: allowed domains dekho"),
-    ("approve", "Admin: approve karo (reply/id) - guard se chhoot"),
-    ("unapprove", "Admin: approval hatao (reply/id)"),
-    ("approved", "Admin: approved members list"),
-    ("pin", "Admin: message pin karo (reply)"),
-    ("unpin", "Admin: unpin karo (reply ya /unpin all)"),
-    ("pinned", "Admin: pinned message dekho"),
-    ("promote", "Admin: admin banao (reply/id) + optional title"),
-    ("demote", "Admin: admin hatao (reply/id)"),
-    ("title", "Admin: custom title set karo (reply) - /title naam"),
-    ("zombies", "Admin: deleted/left recorded members - /zombies clean"),
-    ("blockword", "Admin: word block karo - /blockword word"),
-    ("unblockword", "Admin: blocked word hatao"),
-    ("blocklist", "Admin: blocked words + action dekho"),
-    ("blockaction", "Admin: block action - delete|warn|mute|ban"),
-    ("disable", "Admin: command band karo - /disable notes"),
-    ("enable", "Admin: command chalu karo - /enable notes"),
-    ("disabled", "Admin: band commands list"),
-    ("invite", "Admin: invite link banao - /invite [hours]"),
-    ("newfed", "Admin: federation banao - /newfed naam"),
-    ("joinfed", "Admin: federation join karo - /joinfed fed_id"),
-    ("leavefed", "Admin: federation chhodo"),
-    ("fedinfo", "Admin: federation info - /fedinfo [fed_id]"),
-    ("fban", "Admin: federation ban (reply/id) - sab fed groups block"),
-    ("unfban", "Admin: federation ban hatao (reply/id)"),
-    ("fbans", "Admin: federation ban list"),
-    ("setchannel", "Admin: channel jodo - /setchannel @username ya id"),
-    ("channel", "Admin: channel info - /channel info ya /channel post text"),
-    ("channelstats", "Admin: channel title + members count"),
-    ("post", "Admin: channel par post - /post text (reply = media copy)"),
-    ("schedule", "Admin: channel post schedule - /schedule 2h text ya 18:30 text"),
-    ("scheduled", "Admin: pending scheduled channel posts"),
-    ("unschedule", "Admin: scheduled post hatao - /unschedule id"),
-    ("fsub", "Admin: force-subscribe on|off - pehle channel join, phir chat"),
-    ("protect", "Admin: channel post protection on|off (forward/save band)"),
-    ("copyright", "Admin: copyright guard on|off - piracy links block"),
-    ("mediaguard", "Admin: duplicate media guard on|off"),
-    ("panel", "Owner: bot panel + stats"),
-    ("backup", "Owner: database backup lo"),
-    ("gban", "Owner: global ban (reply) - har group block"),
-    ("ungban", "Owner: global ban hatao (reply)"),
-    ("gbans", "Owner: global ban list"),
-    ("appeals", "Owner: pending ban appeals - /appeals done id"),
+    ("disconnect", "PM connection band karo"),
+    ("ping", "Bot online hai ya nahi"),
+    ("save", "Note save karo: /save naam text"),
+    ("clearnote", "Note delete karo"),
+    ("filter", "Auto-reply set karo"),
+    ("stop", "Auto-reply band karo"),
+    ("lock", "Cheez band karo: /lock sticker"),
+    ("unlock", "Cheez kholo: /unlock sticker"),
+    ("setrules", "Group rules likho"),
+    ("welcome", "Welcome on/off karo"),
+    ("setwelcome", "Welcome message likho"),
+    ("goodbye", "Goodbye on/off karo"),
+    ("setgoodbye", "Goodbye message likho"),
+    ("warn", "Warning do (reply karo)"),
+    ("unwarn", "Ek warning hatao"),
+    ("mute", "Bolna band karo (reply karo)"),
+    ("tmute", "Kuch der mute: /tmute 2h"),
+    ("unmute", "Mute hatao"),
+    ("ban", "Group se bahar karo"),
+    ("tban", "Kuch der ban: /tban 3d"),
+    ("kick", "Baharkar wapas aane do"),
+    ("unban", "Ban hatao"),
+    ("purge", "Bahut saare message delete karo"),
+    ("members", "Members ki list dekho"),
+    ("logs", "Admin kaam ka log dekho"),
+    ("raidmode", "Raid mode on/off karo"),
+    ("settings", "Saari settings dekho"),
+    ("secure", "Ek tap mein full security ON"),
+    ("antilink", "Link band/chalu karo"),
+    ("captcha", "Naye member check on/off"),
+    ("night", "Raat ko chat band: /night 23-7"),
+    ("slow", "Slow chat: /slow 10"),
+    ("clean", "Join/leave message saaf karo"),
+    ("allow", "Link allow karo: /allow site.com"),
+    ("unallow", "Allowed link hatao"),
+    ("allowlist", "Allowed links dekho"),
+    ("approve", "Bharosemand member banao"),
+    ("unapprove", "Bharosa hatao"),
+    ("approved", "Bharosemand members dekho"),
+    ("pin", "Message upar chipkao"),
+    ("unpin", "Pin hatao"),
+    ("pinned", "Pinned message dekho"),
+    ("promote", "Admin banao"),
+    ("demote", "Admin hatao"),
+    ("title", "Admin ka title likho"),
+    ("zombies", "Deleted/left members saaf karo"),
+    ("blockword", "Word band karo"),
+    ("unblockword", "Band word kholo"),
+    ("blocklist", "Band words dekho"),
+    ("blockaction", "Band word par kya ho"),
+    ("disable", "Command band karo"),
+    ("enable", "Command chalu karo"),
+    ("disabled", "Band commands dekho"),
+    ("invite", "Invite link banao"),
+    ("newfed", "Groups ka federation banao"),
+    ("joinfed", "Federation join karo"),
+    ("leavefed", "Federation chhodo"),
+    ("fedinfo", "Federation ki jaankari"),
+    ("fban", "Federation ke sab groups se ban"),
+    ("unfban", "Federation ban hatao"),
+    ("fbans", "Federation ban list dekho"),
+    ("setchannel", "Channel jodo: /setchannel @naam"),
+    ("channel", "Channel ki jaankari"),
+    ("channelstats", "Channel members gino"),
+    ("post", "Channel par post karo"),
+    ("schedule", "Post baad ke liye rakho"),
+    ("scheduled", "Rakhe hue posts dekho"),
+    ("unschedule", "Rakha post hatao"),
+    ("fsub", "Pehle channel join, phir chat"),
+    ("protect", "Post forward/save band karo"),
+    ("copyright", "Piracy link guard on/off"),
+    ("mediaguard", "Duplicate media guard on/off"),
+    ("panel", "Owner panel (sirf owner)"),
+    ("backup", "Backup lo (sirf owner)"),
+    ("gban", "Har group se ban (sirf owner)"),
+    ("ungban", "Global ban hatao (sirf owner)"),
+    ("gbans", "Global ban list (sirf owner)"),
+    ("appeals", "Appeals dekho (sirf owner)"),
 ]
 _OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals"}
 _EVERYONE = {"start","help","commands","about","info","rules","id",
   "member","whois","report","dmca","notes","get","filters","locks",
-  "locktypes","stats","appeal","connect","disconnect","community","entertainment"}
+  "locktypes","stats","appeal","connect","disconnect","community","entertainment","ping"}
 EVERYONE_CMDS = [c for c in COMMANDS if c[0] in _EVERYONE]
 ADMIN_CMDS = [c for c in COMMANDS if c[0] not in _EVERYONE and c[0] not in _OWNER]
 OWNER_CMDS = [c for c in COMMANDS if c[0] in _OWNER]
 # PM /connect ke baad ye admin commands PM se connected group par chalte hain
 CONNECTABLE = {c for c, _ in ADMIN_CMDS} - {"newfed", "fedinfo"}
 COMMAND_NAMES = [c for c, _ in COMMANDS]
-def commands_text():
-    """Compact list: sirf naam, grouped - description wala wall nahi."""
-    join = lambda cmds: " ".join("/" + c for c, _ in cmds)
-    return card("📋 All Commands", [
-        "👤 " + join(EVERYONE_CMDS), "",
-        "🛡️ " + join(ADMIN_CMDS), "",
-        "👑 " + join(OWNER_CMDS)])
+def _cmd_lines(cmds):
+    return [f"/{c} — {d}" for c, d in cmds]
+def commands_text(is_owner=False):
+    """Short description ke saath commands. Owner commands alag, sirf owner ko.
+    Koi bhi apne group mein bot add karke yehi commands use kar sakta hai."""
+    lines = ["👤 Sab ke liye (koi bhi use kare)"] + _cmd_lines(EVERYONE_CMDS)
+    lines += ["", "🛡️ Group admin ke liye"] + _cmd_lines(ADMIN_CMDS)
+    if is_owner:
+        lines += ["", "👑 Sirf owner ke liye"] + _cmd_lines(OWNER_CMDS)
+    lines += ["", "Apne group mein use karna hai? Bot add karo, admin rights do,",
+              "/secure dabao — bas, security shuru."]
+    return card("📋 Commands — Short Mein", lines)
+def owner_commands_text():
+    return card("👑 Owner Commands (alag)", _cmd_lines(OWNER_CMDS) +
+                ["", "Ye commands sirf bot owner ke liye hain."])
 def about_text():
     return ABOUT + (f"\nMain group: {MAIN_GROUP_URL}" if MAIN_GROUP_URL else "")
 
@@ -1161,22 +1228,81 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("🛡️ Admin Panel", "m:admin"), _btn("🎮 Entertainment", "m:entertainment")],
             [_btn("🏠 Community", "m:community"), _btn("📜 Rules", "m:rules")],
             HOME_ROW])
-    if page == "owner":
+    if page == "owner" or page.startswith("owner"):
         if not OWNER_ID or uid != OWNER_ID:
             return "👑 Ye sirf owner ke liye hai.", back_keyboard()
-        q = lambda sql: conn.execute(sql).fetchone()[0]
-        return card("👑 Owner", [
-            f"Members recorded: {q('SELECT COUNT(*) FROM members')}"
-            f" · Audit entries: {q('SELECT COUNT(*) FROM audit')}",
-            f"Reports: {q('SELECT COUNT(*) FROM reports')}"
-            f" · © Reports: {q('SELECT COUNT(*) FROM copyright_reports')}"
-            f" · Pending appeals: {conn.execute('SELECT COUNT(*) FROM appeals WHERE status=?', ('pending',)).fetchone()[0]}",
-            f"Global bans: {q('SELECT COUNT(*) FROM gbans')}"
-            f" · Scheduled posts: {q('SELECT COUNT(*) FROM scheduled_posts WHERE done=0')}",
-            "Owner commands: /panel /backup /gbans /appeals"]), _kb([
-            [_btn("🛡️ Admin Panel", "m:admin"), _btn("🛡️ Security", "m:security")],
-            [_btn("📢 Channel", "m:channel"), _btn("📋 Commands", "m:commands")],
-            HOME_ROW])
+        owner_back = [_btn("👑 Owner Panel", "m:owner")] + HOME_ROW
+        if page == "owner":
+            return card("👑 Owner Panel", owner_stats_lines(conn) + [
+                "",
+                "Owner ki nazar: alerts + logs + stats.",
+                "Dusre groups ki chat content yahan nahi dikhti — privacy pehle.",
+                "Remote setting sirf security ki hai; group admin kabhi bhi",
+                "badal sakta hai ya bot hata sakta hai."]), _kb([
+                [_btn("👥 Groups + Channels", "m:ownerchats"),
+                 _btn("📊 Stats", "m:ownerstats")],
+                [_btn("🚨 Security Alerts", "m:owneral"),
+                 _btn("📜 Audit Logs", "m:ownerlogs")],
+                [_btn("⛔ Global Bans", "m:ownergbans"),
+                 _btn("👑 Owner Commands", "m:ownercmds")],
+                [_btn("🛡️ Admin Panel", "m:admin"), _btn("📋 Commands", "m:commands")],
+                HOME_ROW])
+        if page == "ownerchats":
+            chats = known_chats(conn)
+            lines = []
+            btns = []
+            for ch in chats[:12]:
+                icon = "📢" if ch["type"] == "channel" else "👥"
+                members = conn.execute(
+                    "SELECT COUNT(*) FROM members WHERE chat_id=?",
+                    (ch["chat_id"],)).fetchone()[0]
+                lines.append(f"{icon} {ch['title'] or ch['chat_id']}"
+                             f"{' @'+ch['username'] if ch['username'] else ''}"
+                             f" · {ch['bot_status'] or 'member'} · {members} recorded")
+                if ch["type"] in ("group", "supergroup"):
+                    btns.append(_btn(f"🛡️ {(ch['title'] or ch['chat_id'])}"[:32],
+                                     f"m:ownerchat:{ch['chat_id']}"))
+            rows = [btns[i:i+2] for i in range(0, len(btns), 2)]
+            rows.append(owner_back)
+            return card("👥 Bot Wale Groups + Channels",
+                        (lines or ["Abhi koi group/channel record nahi.",
+                                   "Bot add hote hi yahan aa jayega."]) +
+                        ["", "Group button = sirf security settings (remote).",
+                         "Chat content owner ko nahi dikhta."]), _kb(rows)
+        if page.startswith("ownerchat:"):
+            target_chat = int(page.split(":", 1)[1]) if page.split(":",1)[1].lstrip("-").isdigit() else 0
+            keys = [("antilink","Anti-link","on"),("captcha","Captcha","on"),
+                    ("copyright","© Copyright guard","on"),
+                    ("mediaguard","Media guard","off"),("night","Night mode","off"),
+                    ("clean","Clean join/leave","off")]
+            btns = [_btn(f"{_tick(conn,target_chat,k,d)} {label}",
+                         f"m:owntog:{target_chat}:{k}") for k, label, d in keys]
+            rows = [btns[i:i+2] for i in range(0, len(btns), 2)]
+            rows.append([_btn("👥 Groups + Channels", "m:ownerchats")] + HOME_ROW)
+            return card(f"🛡️ Remote Security — {chat_title(conn,target_chat)[:40]}", [
+                "Sirf security settings hain, aur kuch nahi.",
+                "Group admin yehi settings kabhi bhi badal sakta hai.",
+                "Chat padhna/forward karna yahan nahi hota."]), _kb(rows)
+        if page == "ownerstats":
+            return card("📊 Bot Stats", owner_stats_lines(conn)), _kb([owner_back])
+        if page == "owneral":
+            return card("🚨 Security Alerts",
+                        audit_lines(conn, SECURITY_ACTIONS) or
+                        ["Abhi koi security alert nahi."]), _kb([owner_back])
+        if page == "ownerlogs":
+            return card("📜 Moderation / Audit Logs",
+                        audit_lines(conn) or ["Abhi koi log entry nahi."]), _kb([owner_back])
+        if page == "ownergbans":
+            rows = conn.execute("SELECT user_id,reason FROM gbans ORDER BY ts DESC LIMIT 10").fetchall()
+            btns = [_btn(f"✅ Unban {u}", f"m:ownungban:{u}") for u, _ in rows]
+            kb_rows = [btns[i:i+2] for i in range(0, len(btns), 2)]
+            kb_rows.append(owner_back)
+            return card("⛔ Global Bans",
+                        [f"• `{u}` {r}" for u, r in rows] or ["List khaali hai."] +
+                        ["", "Naya gban: user ke message par reply karke /gban reason"]), _kb(kb_rows)
+        if page == "ownercmds":
+            return owner_commands_text(), _kb([owner_back])
+        return card("👑 Owner Panel", owner_stats_lines(conn)), _kb([owner_back])
     if page == "addgroup":
         return card("➕ Add Sentinel to Group", [
             "Bot username abhi load nahi hua.",
@@ -1232,7 +1358,7 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("🛡️ Admin Panel", "m:admin"), _btn("📋 Commands", "m:commands")],
             HOME_ROW])
     if page == "commands":
-        return commands_text(), _kb([
+        return commands_text(is_owner=bool(OWNER_ID and uid == OWNER_ID)), _kb([
             [_btn("🛡️ Admin", "m:admin"), _btn("🛡️ Protection", "m:protection")],
             HOME_ROW])
     if page == "admin":
@@ -1374,12 +1500,16 @@ def register_bot_profile(api_func=None):
     results["description"] = api_func("setMyDescription", description=BOT_DESCRIPTION)
     results["short_description"] = api_func("setMyShortDescription",
                                             short_description=BOT_SHORT_DESCRIPTION)
-    cmds = [{"command": c, "description": d} for c, d in COMMANDS]
+    public = [{"command": c, "description": d} for c, d in EVERYONE_CMDS + ADMIN_CMDS]
     for scope in (None, {"type": "all_private_chats"}, {"type": "all_group_chats"},
                   {"type": "all_chat_administrators"}):
-        kw = {"commands": cmds}
+        kw = {"commands": public}
         if scope: kw["scope"] = scope
         results[f"commands:{scope['type'] if scope else 'default'}"] = api_func("setMyCommands", **kw)
+    if OWNER_ID:  # owner commands alag, sirf owner ki chat mein dikhenge
+        results["commands:owner"] = api_func("setMyCommands",
+            commands=[{"command": c, "description": d} for c, d in COMMANDS],
+            scope={"type": "chat", "chat_id": OWNER_ID})
     return results
 
 pending_captcha = {}  # (chat_id,user_id) -> (answer, expiry_ts)
@@ -1416,6 +1546,7 @@ def _handle(msg, conn, edited=False):
     _REPLY_CTX.clear(); _REPLY_CTX.update(chat_id=chat_id, message_id=msg.get("message_id"))
     # member details: record everyone the bot sees
     if chat.get("type") in ("group","supergroup"):
+        record_chat(conn, chat)
         upsert_member(conn, chat_id, user, count_msg=bool(text))
     # clean service messages (join/leave) agar admin ne on kiya ho
     if (msg.get("new_chat_members") or msg.get("left_chat_member")) \
@@ -1570,7 +1701,8 @@ def _handle(msg, conn, edited=False):
     elif cmd == "/ping":
         send(chat_id, card("🏓 Pong", ["Sentinel online hai. 🛡️"]))
     elif cmd == "/commands":
-        send(chat_id, commands_text(), reply_markup=back_keyboard())
+        send(chat_id, commands_text(is_owner=uid == OWNER_ID),
+             reply_markup=back_keyboard())
     elif cmd in ("/about", "/info"):
         kb = menu_page("about", conn, chat_id, user)[1]
         if not _ok(send_photo(chat_id, logo_photo(), about_text(), reply_markup=kb)):
@@ -1622,16 +1754,8 @@ def _handle(msg, conn, edited=False):
         if uid != OWNER_ID:
             send(chat_id, "Owner only.")
         else:
-            q=lambda sql: conn.execute(sql).fetchone()[0]
-            backups=sorted(glob.glob(os.path.join(BACKUP_DIR,"sentinel-*.sqlite3")))
-            send(chat_id, f"🛡️ Sentinel Panel\nMembers recorded: {q('SELECT COUNT(*) FROM members')}"
-                 f"\nReports: {q('SELECT COUNT(*) FROM reports')} · Copyright reports: {q('SELECT COUNT(*) FROM copyright_reports')}"
-                 f"\nScheduled posts pending: {q('SELECT COUNT(*) FROM scheduled_posts WHERE done=0')}"
-                 f"\nAudit log entries: {q('SELECT COUNT(*) FROM audit')} · Guard strikes: {q('SELECT COALESCE(SUM(count),0) FROM strikes')}"
-                 f"\nRaid mode chats: {sum(1 for c in raid_guard.raid_until if raid_guard.in_raid(c))}"
-                 f"\nGlobal bans: {q('SELECT COUNT(*) FROM gbans')}"
-                 f"\nLast backup: {os.path.basename(backups[-1]) if backups else 'none yet'} ({len(backups)} kept)",
-                 reply_markup=admin_keyboard())
+            t, kb = menu_page("owner", conn, chat_id, user, is_admin_user=True)
+            send(chat_id, t, reply_markup=kb, banner="owner")
     elif cmd == "/backup":
         if uid != OWNER_ID:
             send(chat_id,"Owner only.")
@@ -2230,7 +2354,9 @@ PAGE_CATEGORY = {"home":"home","community":"management","entertainment":"enterta
     "settings":"management","logs":"management","approved":"security","blocklist":"security",
     "disabled":"security","allowlist":"security","fed":"security","security":"security",
     "locks":"security","raid":"alert","secure":"security","channel":"channel",
-    "scheduled":"channel","copyright":"copyright","owner":"owner","member":"management"}
+    "scheduled":"channel","copyright":"copyright","owner":"owner","member":"management",
+    "ownerchats":"owner","ownerchat":"owner","ownerstats":"owner","owneral":"alert",
+    "ownerlogs":"owner","ownergbans":"owner","ownercmds":"owner"}
 def edit_menu(msg, text, keyboard, category=None):
     """Submenu = wahi photo message edit: category banner swap + caption card.
     Media edit fail ho to caption edit, woh bhi fail to naya banner message."""
@@ -2310,6 +2436,29 @@ def handle_callback(cb, conn):
         base_page = page.split(":")[0]
         edit_menu(msg,text,keyboard,
                   category=PAGE_CATEGORY.get(base_page) or banner_category(text))
+    if page.startswith("owntog:") or page.startswith("ownungban:"):
+        if not OWNER_ID or uid != OWNER_ID:
+            toast="Ye sirf owner ke liye hai."
+            done("👑 Ye sirf owner ke liye hai.",back_keyboard()); return
+        if page.startswith("ownungban:"):
+            tid=int(page.split(":",1)[1]) if page.split(":",1)[1].lstrip("-").isdigit() else 0
+            remove_gban(conn,tid)
+            log_admin(f"Owner ungban user {tid}",conn,0,uid,tid,"ungban")
+            toast="Global ban hat gaya"; page="ownergbans"
+        else:
+            parts=page.split(":")
+            target_chat=int(parts[1]) if len(parts)>2 and parts[1].lstrip("-").isdigit() else 0
+            key=parts[2] if len(parts)>2 else ""
+            allowed={"antilink":"on","captcha":"on","copyright":"on",
+                     "mediaguard":"off","night":"off","clean":"off"}
+            if target_chat and key in allowed:  # sirf security settings, aur kuch nahi
+                new="off" if get_setting(conn,target_chat,key,allowed[key])=="on" else "on"
+                set_setting(conn,target_chat,key,new); toast=f"{key}: {new}"
+                log_admin(f"Owner remote security {key}={new} chat {target_chat}",
+                          conn,target_chat,uid,0,"owner-remote-setting")
+            page=f"ownerchat:{target_chat}"
+        text,keyboard=menu_page(page,conn,eff_chat,user,is_admin_user=True)
+        done(text,keyboard); return
     if page.startswith("dmdel:"):
         parts=page.split(":")
         rep_chat=int(parts[1]) if len(parts)>2 and parts[1].lstrip("-").isdigit() else 0
@@ -2430,7 +2579,8 @@ def handle_channel_post(msg, conn):
     chat=msg.get("chat") or {}; chat_id=chat.get("id")
     if not chat_id: return
     text=msg.get("text","") or msg.get("caption","") or ""
-    record_audit(conn,chat_id,0,0,"channel-post",text[:200])
+    record_chat(conn, chat)
+    record_audit(conn,chat_id,0,0,"channel-post","")  # post content store nahi hota
     reason=copyright_reason(text)
     if reason and OWNER_ID:
         send(OWNER_ID,f"© Channel alert {chat.get('title','')} ({chat_id}): {reason} — post check karo.",
@@ -2439,7 +2589,9 @@ def handle_my_chat_member(upd, conn):
     """Bot group mein admin bante hi Secure All auto ON + notice (manual override buttons)."""
     chat=upd.get("chat") or {}; chat_id=chat.get("id")
     new=(upd.get("new_chat_member") or {}).get("status","")
-    if not chat_id or new!="administrator": return
+    if not chat_id: return
+    record_chat(conn, chat, bot_status=new)
+    if new!="administrator": return
     if chat.get("type") in ("group","supergroup"):
         lines=apply_secure_preset(conn,chat_id,(upd.get("from") or {}).get("id",0))
         send(chat_id,card("🛡️ Sentinel Active — Secure All ON",lines),
