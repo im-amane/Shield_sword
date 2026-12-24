@@ -46,7 +46,7 @@ def start_text():
     return ("<b>📰 Ani World News</b>\n"
             "Anime news aur updates, seedha channel par.\n\n"
             "<blockquote>⚡ <b>Quick Start</b>\n"
-            "• /latest — Taaza posts\n• /help — Help</blockquote>")
+            "• /schedule — Aaj ka watch plan\n• /latest — Taaza posts\n• /help — Help</blockquote>")
 def start_kb():
     return kb([[{"text":"📢 Updates","url":"https://t.me/AniWorldUpdates"},
                 {"text":"📰 Anime News","url":"https://t.me/AniWorld_AnimeNews"}],
@@ -63,6 +63,14 @@ def handle(msg):
         if not arg: send(chat,"Use: /post <text>"); return
         ok=sum(1 for c in CHANNELS if (api("sendMessage",chat_id=c,text=arg,parse_mode="HTML") or {}).get("ok"))
         send(chat,f"📢 Post ho gaya: {ok}/3 channel."); return
+    if cmd=="/schedule":
+        missing=gate_next(uid,[("📢","AniWorld Updates","AniWorldUpdates")])
+        if missing:
+            t,k=gate_card(missing,"Watch plan ke liye ye ek join chahiye.")
+            send(chat,t,k); return
+        send(chat,"<b>📅 Aaj Ka Watch Plan</b>\n<blockquote>🌅 Subah — kal ka episode recap\n"
+             "🌆 Shaam — naya episode discussion\n🌙 Raat — manga/manhwa talk</blockquote>\n"
+             "Exact post time channel par milega.",start_kb()); return
     send(chat,start_text(),start_kb())
 def handle_callback(cb):
     msg=cb.get("message") or {}; chat=(msg.get("chat") or {}).get("id")

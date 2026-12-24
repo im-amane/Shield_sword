@@ -50,7 +50,7 @@ def start_text():
     return ("<b>🆘 Ani World Support</b>\n"
             "Madad chahiye? Yahan poochho.\n\n"
             f"<blockquote>⚡ <b>FAQ</b>\n{lines}</blockquote>\n\n"
-            "• /ticket <baat> — Ticket banao\n• /ask <sawaal> — Sawaal poochho")
+            "• /ticket <baat> — Ticket banao\n• /priority <baat> — Priority ticket\n• /ask <sawaal> — Sawaal poochho")
 def start_kb():
     return kb([[{"text":"🆘 Support Group","url":"https://t.me/you_know_support"},
                 {"text":"🎧 Ask and Listen","url":"https://t.me/ask_and_listen"}],
@@ -63,6 +63,14 @@ def handle(msg):
     if not chat or not text.startswith("/"): return
     cmd=text.split()[0].split("@")[0].lower(); arg=text[len(text.split()[0]):].strip()
     chain=ASK_CHAIN if cmd=="/ask" else CHAIN
+    if cmd=="/priority":
+        missing=gate_next(uid,[("🆘","You Know Support","you_know_support")])
+        if missing:
+            t,k=gate_card(missing,"Priority ticket ke liye ye ek join chahiye.")
+            send(chat,t,k); return
+        if not arg: send(chat,"Use: /priority <baat>"); return
+        if OWNER_ID: send(OWNER_ID,f"⭐ Priority ticket user {uid}: {arg}")
+        send(chat,"⭐ Priority ticket mil gaya. Jawab sabse pehle milega.",start_kb()); return
     if cmd in ("/ticket","/ask"):
         if not arg: send(chat,f"Use: {cmd} <baat>"); return
         if OWNER_ID: send(OWNER_ID,f"🆘 {'Ticket' if cmd=='/ticket' else 'Sawaal'} user {uid}: {arg}")
