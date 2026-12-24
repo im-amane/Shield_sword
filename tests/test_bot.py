@@ -717,7 +717,7 @@ class InlineCleanPanels(unittest.TestCase):
         main.handle(self.msg("/menu",uid=8,mid=12),self.c)
         self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
         self.assertLessEqual(len(main.COMMANDS),100)  # Telegram menu limit
-        self.assertEqual(len(main.COMMANDS),95)  # scope cleanup ke baad bhi 95
+        self.assertEqual(len(main.COMMANDS),98)  # scope cleanup ke baad bhi 95
     def test_pm_connect_panel_buttons(self):
         main.set_connection(self.c,7,-5)
         self.cb("m:tog:antilink",chat_id=99,chat_type="private")
@@ -860,3 +860,51 @@ class ChannelCopyright(unittest.TestCase):
         self.cb("m:togch:protect")
         self.assertEqual(main.get_setting(self.c,-5,"protect","off"),"on")
         self.assertIn("Channel Management",self.edits()[-1]["text"])
+
+class SecureAllCommunity(unittest.TestCase):
+    def setUp(self):
+        self.calls=[]; self.orig_api=main.api; self.orig_owner=main.OWNER_ID
+        main.OWNER_ID=7
+        main.api=lambda m,**kw:(self.calls.append((m,kw)),
+            {"ok":True,"result":{"username":"sentinel_bot","status":"administrator"}})[1]
+        self.c=main.db()
+    def tearDown(self):
+        main.api=self.orig_api; main.OWNER_ID=self.orig_owner; main._REPLY_CTX.clear()
+    def test_community_six_links_and_entertainment(self):
+        text,kb=main.menu_page("community",self.c,-5,{"id":9},is_admin_user=False)
+        urls=[b.get("url","") for row in kb["inline_keyboard"] for b in row]
+        for u in ("AniWorldUpdates","AniWorld_AnimeNews","AniWorldAnnouncements",
+                  "weare_sword","you_know_support","ask_and_listen"):
+            self.assertTrue(any(u in x for x in urls),u)
+        text,kb=main.menu_page("entertainment",self.c,-5,{"id":9})
+        urls=[b.get("url","") for row in kb["inline_keyboard"] for b in row]
+        self.assertTrue(any("Peakadvanture_bot" in x for x in urls))
+        self.assertTrue(any("telegram-vc-music-bot" in x for x in urls))
+        self.assertIn("assistant",text)
+    def test_secure_preset_and_manual_override(self):
+        main.apply_secure_preset(self.c,-5,7)
+        for k in ("antilink","captcha","clean","night","copyright","mediaguard","fsub","protect"):
+            self.assertEqual(main.get_setting(self.c,-5,k),"on",k)
+        self.assertEqual(main.get_setting(self.c,-5,"slow"),"5")
+        self.assertEqual(main.channel_ref(self.c,-5),"@AniWorldUpdates")
+        for kind in ("url","forward","inline","contact"):
+            self.assertIn(kind,main.locked_types(self.c,-5))
+        main.set_setting(self.c,-5,"night","off")  # manual override
+        self.assertEqual(main.get_setting(self.c,-5,"night"),"off")
+    def test_secure_button_admin_only_and_auto_on_admin(self):
+        cb=lambda uid: main.handle_callback({"id":"x","data":"m:secure:apply",
+            "from":{"id":uid},"message":{"message_id":1,
+            "chat":{"id":-5,"type":"supergroup"}}},self.c)
+        main.api=lambda m,**kw:(self.calls.append((m,kw)),
+            {"ok":True,"result":{"status":"member"}})[1]
+        cb(99); self.assertNotEqual(main.get_setting(self.c,-5,"fsub","off"),"on")
+        main.handle_my_chat_member({"chat":{"id":-9,"type":"supergroup"},
+            "from":{"id":7},"new_chat_member":{"status":"administrator"}},self.c)
+        self.assertEqual(main.get_setting(self.c,-9,"captcha"),"on")
+        self.assertIn("sendMessage",[m for m,_ in self.calls])
+    def test_channel_post_audit_and_alert(self):
+        main.handle_channel_post({"chat":{"id":-1001,"type":"channel","title":"News"},
+            "text":"free https://gogoanime.example"},self.c)
+        self.assertEqual(self.c.execute(
+            "SELECT COUNT(*) FROM audit WHERE action='channel-post'").fetchone()[0],1)
+        self.assertTrue(any(kw.get("chat_id")==7 for m,kw in self.calls if m=="sendMessage"))

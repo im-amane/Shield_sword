@@ -45,6 +45,16 @@ WELCOME_BANNER=os.environ.get("WELCOME_BANNER","") or os.environ.get("WELCOME_PH
 BOT_PROFILE_PHOTO=os.environ.get("BOT_PROFILE_PHOTO","") or os.environ.get("PROFILE_PHOTO_URL","")
 BOT_USERNAME=os.environ.get("BOT_USERNAME","").lstrip("@")
 CHANNEL_ID=os.environ.get("CHANNEL_ID","").strip()  # default channel (@name ya -100 id), /setchannel se per-group override
+# Ani World community (Amane, 2026-12-24): 3 channel + 3 group = 6 chats
+ANI_CHANNELS=[("📢 AniWorld Updates","https://t.me/AniWorldUpdates"),
+  ("📰 AniWorld Anime News","https://t.me/AniWorld_AnimeNews"),
+  ("📣 AniWorld Announcements","https://t.me/AniWorldAnnouncements")]
+ANI_GROUPS=[("⚔️ We Are Sword","https://t.me/weare_sword"),
+  ("🆘 You Know Support","https://t.me/you_know_support"),
+  ("🎧 Ask and Listen","https://t.me/ask_and_listen")]
+GAME_BOT_URL=os.environ.get("GAME_BOT_URL","https://t.me/Peakadvanture_bot").strip()
+MUSIC_BOT_USERNAME=os.environ.get("MUSIC_BOT_USERNAME","").strip().lstrip("@")
+MUSIC_REPO_URL="https://github.com/im-amane/telegram-vc-music-bot"
 LINK_RE = re.compile(r"(https?://|t\.me/|www\.)", re.I)
 
 RULES = ("🛡️ Ani World Rules\n"
@@ -281,6 +291,24 @@ def set_lock(conn, chat_id, kind, on):
     (cur.add if on else cur.discard)(kind)
     set_setting(conn,chat_id,"locks",",".join(sorted(cur)))
     return sorted(cur)
+# ---------- one-tap Secure All preset (automated, manual override hamesha) ----------
+SECURE_PRESET={"antilink":"on","captcha":"on","welcome":"on","clean":"on",
+  "night":"on","night_hours":"23-7","slow":"5","copyright":"on",
+  "mediaguard":"on","fsub":"on","protect":"on","block_action":"delete"}
+SECURE_LOCKS=["url","forward","inline","contact"]
+def apply_secure_preset(conn, chat_id, actor=0):
+    """Ek tap: saari automation ON. Baad mein har toggle button/command se badal sakte ho."""
+    for k,v in SECURE_PRESET.items(): set_setting(conn,chat_id,k,v)
+    for kind in SECURE_LOCKS: set_lock(conn,chat_id,kind,True)
+    if not get_setting(conn,chat_id,"channel",""):
+        set_setting(conn,chat_id,"channel","@AniWorldUpdates")
+    record_audit(conn,chat_id,actor,0,"secure-preset","Secure All preset applied")
+    return ["✅ Anti-link · Captcha · Welcome · Clean join/leave",
+      "✅ Flood/duplicate/raid guard (hamesha auto) · 🌙 Night 23-7 IST · 🐌 Slow 5s",
+      "✅ © Copyright/piracy guard · Media guard · Force-subscribe (@AniWorldUpdates)",
+      "✅ Channel post protection (forward/save band, jahan Telegram allow kare)",
+      "🔒 Locks: links, forwards, inline results, contacts",
+      "Manual override: Settings/Security buttons ya commands se kabhi bhi badlo."]
 def message_lock_kind(msg):
     """Which lock type this message matches, or ''."""
     text=msg.get("text","") or msg.get("caption","") or ""
@@ -760,6 +788,8 @@ COMMANDS = [
     ("stats", "Group / apni stats dekho"),
     ("appeal", "Ban appeal bhejo - /appeal reason"),
     ("connect", "PM se group manage - /connect chat_id"),
+    ("community", "Ani World ke 3 channel + 3 group"),
+    ("entertainment", "Game + music bots"),
     ("disconnect", "PM group connection hatao"),
     ("save", "Admin: note save karo - /save naam text"),
     ("clearnote", "Admin: note delete karo"),
@@ -786,6 +816,7 @@ COMMANDS = [
     ("logs", "Admin: recent admin/guard log"),
     ("raidmode", "Admin: raid mode on|off|status"),
     ("settings", "Admin: guard settings dekho"),
+    ("secure", "Admin: ek tap Secure All preset - saari automation ON"),
     ("antilink", "Admin: anti-link on|off"),
     ("captcha", "Admin: captcha on|off"),
     ("night", "Admin: night mode - /night 23-7 ya off"),
@@ -840,7 +871,7 @@ COMMANDS = [
 _OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals"}
 _EVERYONE = {"start","help","commands","about","info","rules","id",
   "member","whois","report","dmca","notes","get","filters","locks",
-  "locktypes","stats","appeal","connect","disconnect"}
+  "locktypes","stats","appeal","connect","disconnect","community","entertainment"}
 EVERYONE_CMDS = [c for c in COMMANDS if c[0] in _EVERYONE]
 ADMIN_CMDS = [c for c in COMMANDS if c[0] not in _EVERYONE and c[0] not in _OWNER]
 OWNER_CMDS = [c for c in COMMANDS if c[0] in _OWNER]
@@ -902,7 +933,7 @@ def main_menu_text():
         "<i>Protection with control. Moderation with context.</i>\n\n"
         "Choose a section below to explore Sentinel.")
 HELP = main_menu_text()
-ADMIN_PAGES = {"admin", "manage", "security", "settings", "locks", "members",
+ADMIN_PAGES = {"admin", "manage", "security", "settings", "locks", "members", "secure",
                "logs", "raid", "approved", "blocklist", "disabled", "allowlist", "fed",
                "channel", "copyright", "scheduled"}
 LOCK_CANON = ["url", "sticker", "gif", "photo", "video", "voice", "audio",
@@ -917,6 +948,7 @@ def _back_admin():
     return [_btn("⬅️ Admin", "m:admin")] + HOME_ROW
 def admin_keyboard():
     return _kb([
+        [_btn("🛡️ Secure All (1 tap)", "m:secure")],
         [_btn("🧭 Manage", "m:manage"), _btn("🛡️ Security", "m:security")],
         [_btn("⚙️ Settings", "m:settings"), _btn("🔒 Locks", "m:locks")],
         [_btn("👥 Members", "m:members"), _btn("📜 Logs", "m:logs")],
@@ -997,17 +1029,47 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
     if page == "cancel":
         return "✖ Cancelled.", _kb([])
     if page == "community":
-        rows = [[_btn("📜 Rules", "m:rules"), _btn("👤 Member", "m:member")],
-                [_btn("📝 Notes", "m:notes"), _btn("🔎 Filters", "m:filters")]]
-        if MAIN_GROUP_URL:
-            rows.append([{"text": "🏠 Ani World Community", "url": MAIN_GROUP_URL}])
+        rows=[[ {"text":t,"url":u} for t,u in ANI_CHANNELS[i:i+2]] for i in (0,2)]
+        rows+=[[ {"text":t,"url":u} for t,u in ANI_GROUPS[i:i+2]] for i in (0,2)]
+        rows.append([_btn("🎮 Entertainment Bots","m:entertainment"),
+                     _btn("📜 Rules","m:rules")])
+        rows.append([_btn("👤 Member","m:member"),_btn("📝 Notes","m:notes")])
+        if is_admin_user:
+            rows.append([_btn("🛡️ Secure All (1 tap)","m:secure")])
         if add_to_group_url():
-            rows.append([{"text": "➕ Add Sentinel to Group", "url": add_to_group_url()}])
+            rows.append([{"text":"➕ Add Sentinel to Group","url":add_to_group_url()}])
         rows.append(HOME_ROW)
-        return card("🏠 Community", [
-            "Ani World group + channel management, ek jagah.",
-            "Rules, member record, notes aur filters button se dekho.",
-            "Admin kaam ke liye Help Center → Admin Panel."]), _kb(rows)
+        return card("🏠 Ani World Community",[
+            "3 channel + 3 group = 6 chats, sab ek jagah 👇",
+            "Sentinel har group mein auto guard chalata hai;",
+            "admin button se kabhi bhi manual badal sakta hai."]), _kb(rows)
+    if page == "entertainment":
+        rows=[[{"text":"🎮 Peak Adventure Game Bot","url":GAME_BOT_URL},
+               {"text":"🎮 Game Group Mein Add","url":GAME_BOT_URL+"?startgroup=true"}]]
+        if MUSIC_BOT_USERNAME:
+            rows.append([{"text":"🎵 Music Bot","url":f"https://t.me/{MUSIC_BOT_USERNAME}"},
+                         {"text":"🎵 Music Group Mein Add",
+                          "url":f"https://t.me/{MUSIC_BOT_USERNAME}?startgroup=true"}])
+        rows.append([{"text":"🎵 Music Bot Code (ready)","url":MUSIC_REPO_URL}])
+        rows.append([_btn("🏠 Community","m:community")]+HOME_ROW)
+        lines=["🎮 Game bot ready hai — button se kholo ya group mein add karo.",
+          "🎵 Music bot code ready hai; live karne ke liye chahiye:",
+          "1) alag assistant Telegram account + session (host env mein, chat/GitHub mein kabhi nahi)",
+          "2) host par BOT_TOKEN/API_ID/API_HASH/SESSION_STRING env",
+          "3) group voice chat mein /play test. Deploy Amane ke kehne par hi."]
+        if not MUSIC_BOT_USERNAME:
+            lines.append("Music bot username set hote hi yahan button aa jayega (MUSIC_BOT_USERNAME env).")
+        return card("🎮 Entertainment Bots",lines), _kb(rows)
+    if page == "secure":
+        return card("🛡️ Secure All — Ani World Setup",[
+            "Ek tap mein is group ki saari automation ON ho jayegi:",
+            "anti-spam/link, flood, raid, captcha, locks, night/slow,",
+            "copyright/piracy + media guard, clean service msgs, audit log,",
+            "force-subscribe + channel post protection.",
+            "Baad mein har setting button/command se manual badal sakte ho."]), _kb([
+            [_btn("✅ Secure All ON Karo","m:secure:apply")],
+            [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
+            _back_admin()])
     if page == "helpcenter":
         return card("📚 Help Center", [
             "Setup: ➕ Add Sentinel to Group dabao, phir admin rights do",
@@ -1016,7 +1078,8 @@ def menu_page(page, conn, chat_id, user, is_admin_user=False):
             "Saare commands aur protection details neeche hain."]), _kb([
             [_btn("📋 Commands", "m:commands"), _btn("🛡️ Protection", "m:protection")],
             [_btn("© Copyright", "m:copyright"), _btn("📢 Channel", "m:channel")],
-            [_btn("🛡️ Admin Panel", "m:admin"), _btn("📜 Rules", "m:rules")],
+            [_btn("🛡️ Admin Panel", "m:admin"), _btn("🎮 Entertainment", "m:entertainment")],
+            [_btn("🏠 Community", "m:community"), _btn("📜 Rules", "m:rules")],
             HOME_ROW])
     if page == "owner":
         if not OWNER_ID or uid != OWNER_ID:
@@ -1408,6 +1471,18 @@ def _handle(msg, conn, edited=False):
 
     if cmd == "/start":
         send(chat_id, main_menu_text(), reply_markup=main_keyboard())
+    elif cmd in ("/community","/entertainment"):
+        t,kb=menu_page(cmd[1:],conn,chat_id,user,
+                       is_admin_user=uid==OWNER_ID or is_admin(chat_id,uid))
+        send(chat_id,t,reply_markup=kb)
+    elif cmd == "/secure":
+        if chat.get("type") not in ("group","supergroup") or not (uid==OWNER_ID or is_admin(chat_id,uid)):
+            send(chat_id,"Admin only (group mein chalao, ya PM /connect ke baad).")
+        else:
+            lines=apply_secure_preset(conn,chat_id,uid)
+            send(chat_id,card("🛡️ Secure All ON Ho Gaya",lines),
+                 reply_markup=_kb([[_btn("⚙️ Settings","m:settings"),
+                                    _btn("🛡️ Security","m:security")],HOME_ROW]))
     elif cmd == "/rules":
         send(chat_id, rules_text(conn,chat_id)[:900], reply_markup=back_keyboard())
     elif cmd in ("/help", "/menu"):
@@ -2189,7 +2264,14 @@ def handle_callback(cb, conn):
                   conn,act_chat,uid,tid,action)
         done(card("✅ Ho gaya",[f"{action} — user `{tid}`",toast]),
              member_keyboard(tid,act_admin,act_chat if suffix else None)); return
-    if page.startswith(("tog:","togch:","togcr:")):
+    if page=="secure:apply":
+        if admin_user:
+            lines=apply_secure_preset(conn,eff_chat,uid); toast="🛡️ Secure All ON"
+            done(card("🛡️ Secure All ON Ho Gaya",lines),_kb([
+                [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
+                [_btn("🏠 Community","m:community")]+HOME_ROW])); return
+        page="secure"
+    elif page.startswith(("tog:","togch:","togcr:")):
         key=page.split(":",1)[1]
         if key in ("antilink","captcha","welcome","goodbye","clean","night",
                    "copyright","mediaguard","fsub","protect") and admin_user:
@@ -2232,6 +2314,33 @@ def handle_callback(cb, conn):
     text,keyboard=menu_page(page,conn,eff_chat,user,is_admin_user=admin_user)
     done(text,keyboard)
 
+def handle_channel_post(msg, conn):
+    """Channel post audit; piracy pattern mile to owner ko alert (auto-delete nahi)."""
+    chat=msg.get("chat") or {}; chat_id=chat.get("id")
+    if not chat_id: return
+    text=msg.get("text","") or msg.get("caption","") or ""
+    record_audit(conn,chat_id,0,0,"channel-post",text[:200])
+    reason=copyright_reason(text)
+    if reason and OWNER_ID:
+        send(OWNER_ID,f"© Channel alert {chat.get('title','')} ({chat_id}): {reason} — post check karo.",
+             reply=False,reply_markup=_kb([HOME_ROW]))
+def handle_my_chat_member(upd, conn):
+    """Bot group mein admin bante hi Secure All auto ON + notice (manual override buttons)."""
+    chat=upd.get("chat") or {}; chat_id=chat.get("id")
+    new=(upd.get("new_chat_member") or {}).get("status","")
+    if not chat_id or new!="administrator": return
+    if chat.get("type") in ("group","supergroup"):
+        lines=apply_secure_preset(conn,chat_id,(upd.get("from") or {}).get("id",0))
+        send(chat_id,card("🛡️ Sentinel Active — Secure All ON",lines),
+             reply=False,reply_markup=_kb([
+               [_btn("⚙️ Settings","m:settings"),_btn("🛡️ Security","m:security")],
+               [_btn("🏠 Community","m:community")]+HOME_ROW]))
+    elif chat.get("type")=="channel":
+        record_audit(conn,chat_id,0,0,"channel-admin","Sentinel channel admin bana")
+        if OWNER_ID:
+            send(OWNER_ID,f"📢 Sentinel channel admin ban gaya: {chat.get('title','')} ({chat_id}). "
+                 "Group mein /setchannel karke post/schedule/protect chalu karo.",
+                 reply=False,reply_markup=_kb([HOME_ROW]))
 def main():
     if not TOKEN:
         raise SystemExit("BOT_TOKEN env missing")
@@ -2253,13 +2362,18 @@ def main():
                 log_admin(f"Auto backup {os.path.basename(path)}",conn,0,0,0,"backup")
             except Exception as e: print(f"[backup] {e}",flush=True); last_backup=time.time()
         r = api("getUpdates", offset=offset, timeout=10,
-                allowed_updates=["message","edited_message","callback_query"])
+                allowed_updates=["message","edited_message","callback_query",
+                                 "channel_post","edited_channel_post","my_chat_member"])
         if not r or not r.get("ok"):
             time.sleep(5); continue
         for upd in r.get("result", []):
             offset = upd["update_id"] + 1
             try:
-                if upd.get("callback_query"):
+                if upd.get("my_chat_member"):
+                    handle_my_chat_member(upd["my_chat_member"], conn)
+                elif upd.get("channel_post") or upd.get("edited_channel_post"):
+                    handle_channel_post(upd.get("channel_post") or upd["edited_channel_post"], conn)
+                elif upd.get("callback_query"):
                     handle_callback(upd["callback_query"], conn)
                 elif upd.get("edited_message"):
                     handle(upd["edited_message"], conn, edited=True)

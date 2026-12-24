@@ -55,6 +55,25 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   `/appeal` → owner, `/report` → owner action buttons ke saath, `/zombies`
   cleanup (Bot API poori member list nahi deta, sirf recorded members).
 
+### Ani World community (3 channel + 3 group)
+- Channels: [AniWorld Updates](https://t.me/AniWorldUpdates) ·
+  [AniWorld Anime News](https://t.me/AniWorld_AnimeNews) ·
+  [AniWorld Announcements](https://t.me/AniWorldAnnouncements)
+- Groups: [We Are Sword](https://t.me/weare_sword) ·
+  [You Know Support](https://t.me/you_know_support) ·
+  [Ask and Listen](https://t.me/ask_and_listen)
+- **🏠 Community** page par sab 6 ke real link buttons + **🎮 Entertainment**
+  page (Peak Adventure game bot + music bot code/checklist; music live ke
+  liye assistant account/session host env mein chahiye, deploy owner ke
+  kehne par hi).
+- **🛡️ Secure All** (`/secure` ya Admin Panel button): ek tap mein
+  anti-link/captcha/welcome/clean/night 23-7 IST/slow 5s/copyright+media
+  guard/force-subscribe (@AniWorldUpdates)/post protection ON + locks
+  (links, forwards, inline, contacts). Bot group mein admin bante hi ye
+  preset auto lag jata hai; har setting baad mein button/command se manual
+  badal sakte ho. Channel posts audit log mein jate hain, piracy pattern
+  par owner alert.
+
 ### 4. ⚙️ Automation
 - Night mode (IST), slow mode, clean join/leave messages, scheduled channel
   posts, auto backup (integrity-checked SQLite snapshot + rotation, owner
@@ -68,13 +87,13 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   Channel, © Copyright — sab button se on/off. PM `/connect` ke baad panel
   buttons PM se group par kaam karte hain.
 - **Bot profile auto-set on startup**: name, about/description, short
-  description aur poora command menu (95 commands,
+  description aur poora command menu (98 commands,
   default/private/group/admin scopes). Bot ki apni profile photo sirf
   BotFather se lagti hai (`/setuserpic`); logo `assets_data.py` mein embedded
   hai. Welcome banner + `/about` logo photo ke saath, photo na mile to text
   fallback. Replies threaded hain.
 
-## Commands (95)
+## Commands (98)
 
 ### 👤 Sab ke liye
 | Command | Kaam |
@@ -85,6 +104,8 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 | `/about` | Bot ke baare mein information |
 | `/info` | Bot ke baare mein information |
 | `/rules` | Group rules dekho |
+| `/community` | Ani World ke 3 channel + 3 group |
+| `/entertainment` | Game + music bots |
 | `/id` | Chat ID + User ID (profile photo ke saath) |
 | `/member` | Member details (reply karke) |
 | `/whois` | Member details (reply karke) |
@@ -131,6 +152,7 @@ Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/ping`,
 | `/logs` | Admin: recent admin/guard log |
 | `/raidmode` | Admin: raid mode on|off|status |
 | `/settings` | Admin: guard settings dekho |
+| `/secure` | Admin: ek tap Secure All preset - saari automation ON |
 | `/antilink` | Admin: anti-link on|off |
 | `/captcha` | Admin: captcha on|off |
 | `/night` | Admin: night mode - /night 23-7 ya off |
