@@ -16,7 +16,7 @@ def send(chat_id,text,kb=None):
     return api("sendMessage",**p)
 def kb(rows): return {"inline_keyboard":rows}
 def btn(t,d): return {"text":t,"callback_data":d}
-OWNER_BTN={"text":"👑 Owner","url":"https://t.me/im_amane"}
+OWNER_BTN={"text":"★ Owner","url":"https://t.me/im_amane"}
 def gate_next(uid,chain):
     """Agla missing chat; sab joined to None. Check fail = skip (fail-open)."""
     if OWNER_ID and uid==OWNER_ID: return None
@@ -32,8 +32,8 @@ def gate_card(missing,why):
           f"<blockquote>{sym} <b>{name}</b>\n"
           "✅ Join karke <b>Joined — Check</b> dabao</blockquote>")
     return text,kb([[{"text":f"{sym} Join {name}","url":f"https://t.me/{uname}"}],
-        [btn("✅ Joined — Check","gatecheck")],
-        [OWNER_BTN,btn("✖ Cancel","cancel")]])
+        [btn("Joined — Check","gatecheck")],
+        [OWNER_BTN,btn("✕ Cancel","cancel")]])
 
 CHAIN=[("📣","Announcements","AniWorldAnnouncements"),
        ("💬","We Are Sword","weare_sword"),
@@ -48,11 +48,11 @@ def start_text():
             "<blockquote>⚡ <b>Quick Start</b>\n"
             "• /schedule — Aaj ka watch plan\n• /latest — Taaza posts\n• /help — Help</blockquote>")
 def start_kb():
-    return kb([[{"text":"📢 Updates","url":"https://t.me/AniWorldUpdates"},
-                {"text":"📰 Anime News","url":"https://t.me/AniWorld_AnimeNews"}],
-               [{"text":"📣 Announcements","url":"https://t.me/AniWorldAnnouncements"},
-                {"text":"💬 We Are Sword","url":"https://t.me/weare_sword"}],
-               [OWNER_BTN,btn("✖ Cancel","cancel")]])
+    return kb([[{"text":"Updates","url":"https://t.me/AniWorldUpdates"},
+                {"text":"Anime News","url":"https://t.me/AniWorld_AnimeNews"}],
+               [{"text":"Announcements","url":"https://t.me/AniWorldAnnouncements"},
+                {"text":"We Are Sword","url":"https://t.me/weare_sword"}],
+               [OWNER_BTN,btn("✕ Cancel","cancel")]])
 def handle(msg):
     chat=(msg.get("chat") or {}).get("id"); uid=(msg.get("from") or {}).get("id")
     text=(msg.get("text") or "").strip()

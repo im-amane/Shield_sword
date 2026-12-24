@@ -297,20 +297,16 @@ class ShortMenuProtection(unittest.TestCase):
         return [kw for m,kw in self.calls if m in ("editMessageText","editMessageCaption")]
     def test_main_menu_screenshot_look(self):
         rows=main.main_keyboard()["inline_keyboard"]
-        self.assertEqual([b["text"] for b in rows[0]],["➕ Add Sentinel to Group"])
-        self.assertEqual(len(rows[1]),2)  # rotating soft cross-links
-        self.assertTrue(all(b["url"].startswith("https://t.me/") for b in rows[1]))
-        self.assertEqual([[b["text"] for b in r] for r in rows[2:]],[
-            ["📝 Help Center","🛡️ About Sentinel"],
-            ["👑 Owner","📜 Rules"],
-            ["🏠 Community","✖ Cancel"]])
+        self.assertEqual([b["text"] for b in rows[0]],["＋ Add to Group"])
+        self.assertEqual([[b["text"] for b in r] for r in rows[1:]],[
+            ["☰ Help Center","⬢ About"],
+            ["★ Owner","✕ Cancel"]])
         self.assertEqual(rows[0][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
-        self.assertEqual(rows[4][1]["callback_data"],"m:cancel")
+        self.assertEqual(rows[2][1]["callback_data"],"m:cancel")
         text=main.main_menu_text()
-        for needed in ("<b>🛡️ Sentinel · Ani World 剣</b>",
-            "<blockquote>⚡ <b>Quick Start</b>","/secure","/community","/rules","/help",
-            "</blockquote>",
-            "<i>Protection with control. Moderation with context.</i>"):
+        for needed in ("<b>⬢ Sentinel · Ani World</b>",
+            "<blockquote>⚡ <b>Quick Start</b>","/secure","/community","/help",
+            "</blockquote>"):
             self.assertIn(needed,text)
     def test_about_professional_short(self):
         text=main.about_text()
@@ -322,7 +318,7 @@ class ShortMenuProtection(unittest.TestCase):
         c=main.db()
         t,kb=main.menu_page("about",c,-5,{"id":7})
         labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
-        self.assertIn("🏠 Community",labels)
+        self.assertIn("⌂ Community",labels)
         self.assertTrue(any("Back" in l for l in labels))
         self.assertTrue(any("Cancel" in l for l in labels))
         self.assertFalse(any("Entertainment" in l or l=="👥 Members" for l in labels))
@@ -863,8 +859,7 @@ class ChannelCopyright(unittest.TestCase):
     def test_main_menu_and_settings_scope(self):
         labels=[b["text"] for r in main.main_keyboard()["inline_keyboard"] for b in r]
         joined=" ".join(labels)
-        for word in ("Community","Help Center","Owner","About Sentinel",
-                     "Add Sentinel to Group","Cancel"):
+        for word in ("Help Center","About","Owner","Add to Group","Cancel"):
             self.assertIn(word,joined)
         for gone in ("Top XP","Reminder"):
             self.assertNotIn(gone,joined)
@@ -906,7 +901,7 @@ class SecureAllCommunity(unittest.TestCase):
         labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
         self.assertFalse(any(t[:2] in ("1️⃣","2️⃣") for t in labels))
         self.assertTrue(any("Cancel" in t for t in labels))
-        self.assertTrue(any(t.startswith("⬅️") for t in labels))
+        self.assertTrue(any(t.startswith("←") for t in labels))
         w=main.welcome_text(self.c,-5,{"first_name":"A"},{"title":"G"})
         self.assertIn("weare_sword",w)
         # gate: join nahi = False, joined = True, check fail = None (fail-open)
@@ -1223,7 +1218,7 @@ class MaxProtection(unittest.TestCase):
             self.assertFalse(any("Entertainment" in t for t in labels),page)
             self.assertFalse(any(t=="👥 Members" for t in labels),page)
             self.assertTrue(any("Cancel" in t for t in labels),page)
-            self.assertTrue(any(t.startswith("⬅️") for t in labels),page)
+            self.assertTrue(any(t.startswith("←") for t in labels),page)
         # normal user ko admin page nahi khulta, label saaf hai
         text,kb=main.menu_page("admin",self.c,-5,{"id":99},is_admin_user=False)
         self.assertIn("Telegram admin (ya bot owner)",text)

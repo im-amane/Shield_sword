@@ -45,7 +45,7 @@ def send(chat_id,text,kb=None):
     return api("sendMessage",**p)
 def kb(rows): return {"inline_keyboard":rows}
 def btn(t,d): return {"text":t,"callback_data":d}
-OWNER_BTN={"text":"👑 Owner","url":"https://t.me/im_amane"}
+OWNER_BTN={"text":"★ Owner","url":"https://t.me/im_amane"}
 def cross_row(seed=None):
     i=(int(time.time())//3600 if seed is None else int(seed))%len(LINKS)
     return [{"text":f"{LINKS[(i+j)%len(LINKS)][0]} {LINKS[(i+j)%len(LINKS)][1]}",
@@ -64,8 +64,8 @@ def gate_card():
           f"<blockquote>{sym} <b>{name}</b>\n"
           "✅ Join karke <b>Joined — Check</b> dabao</blockquote>")
     return text,kb([[{"text":f"{sym} Join {name}","url":f"https://t.me/{uname}"}],
-        [btn("✅ Joined — Check","gatecheck")],
-        [btn("⬅️ Back","home"),btn("✖ Cancel","cancel")]])
+        [btn("Joined — Check","gatecheck")],
+        [btn("← Back","home"),btn("✕ Cancel","cancel")]])
 def start_text():
     return ("<b>🌸 Ani World Character</b>\n"
             "Collect kiye character ka name aur details yahan milega.\n\n"
@@ -74,7 +74,7 @@ def start_text():
             "• /collect — Collection list\n"
             "• /help — Help</blockquote>")
 def start_kb():
-    return kb([cross_row(),[OWNER_BTN,btn("✖ Cancel","cancel")]])
+    return kb([cross_row(),[OWNER_BTN,btn("✕ Cancel","cancel")]])
 def find(query):
     q=query.strip().lower()
     if not q: return []
@@ -93,13 +93,13 @@ def handle(msg):
         if cmd=="/collect":
             names="\n".join(f"🌸 {c[0]} — {c[1]}" for c in CHARACTERS)
             send(chat,f"<b>🌸 Collection</b>\n<blockquote>{names}</blockquote>",
-                 kb([cross_row(),[btn("⬅️ Back","home"),btn("✖ Cancel","cancel")]])); return
+                 kb([cross_row(),[btn("← Back","home"),btn("✕ Cancel","cancel")]])); return
         hits=find(arg)
         if not hits:
             send(chat,"🔎 Nahi mila. /name ke baad name ya series likho.",
-                 kb([[btn("⬅️ Back","home"),btn("✖ Cancel","cancel")]])); return
+                 kb([[btn("← Back","home"),btn("✕ Cancel","cancel")]])); return
         for c in hits: send(chat,card(c),kb([cross_row(),
-            [btn("⬅️ Back","home"),btn("✖ Cancel","cancel")]]))
+            [btn("← Back","home"),btn("✕ Cancel","cancel")]]))
         return
     send(chat,start_text(),start_kb())
 def handle_callback(cb):
