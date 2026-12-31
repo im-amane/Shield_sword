@@ -287,6 +287,7 @@ hata sakta hai.
 | `RAID_MODE_SECONDS` | Optional | Raid mode duration seconds | `600` | Railway Variables |
 | `CAPTCHA_SECONDS` | Optional | Captcha verify time seconds | `180` | Railway Variables |
 | `NEW_MEMBER_LINK_HOURS` | Optional | Naye member link restriction ghante | `24` | Railway Variables |
+| `MEDIA_RETENTION_DAYS` | Optional | Duplicate-media history kitne din; `0`=hamesha | `90` | Railway Variables |
 | `WELCOME_BANNER` | Optional | Welcome photo override (file_id/https URL/path) | embedded art | Railway Variables |
 | `BOT_PROFILE_PHOTO` | Optional | Bot profile photo override | — | Railway Variables |
 | `WELCOME_PHOTO_URL` | Optional (legacy) | `WELCOME_BANNER` ka purana alias | — | Mat do, naya naam use karo |
@@ -295,6 +296,7 @@ hata sakta hai.
 | `AI_ENABLED` | Optional | Provider on/off `true`/`false` | auto (key se) | Railway Variables |
 | `AI_BASE_URL` | Optional | OpenAI-compatible HTTPS endpoint | `https://api.openai.com/v1` | Railway Variables |
 | `AI_MODEL` | Optional | Provider model naam | `gpt-4o-mini` | Railway Variables |
+| `AI_PROVIDER_THRESHOLD` | Optional | Local risk itna ho tab provider bulaya jaye; kam=zyada coverage/cost | `25` | Railway Variables |
 | `AI_REVIEW_THRESHOLD` | Optional | Risk 0-100 review alert | `45` | Railway Variables |
 | `AI_ACTION_THRESHOLD` | Optional | Risk 0-100 delete+strike | `75` | Railway Variables |
 | `AI_TIMEOUT_SECONDS` | Optional | Provider timeout 1-15s | `4` | Railway Variables |
@@ -383,6 +385,9 @@ secret values kabhi log nahi hoti.
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+GitHub Actions (`.github/workflows/tests.yml`) har push/PR par Python
+3.10, 3.11, 3.12 aur 3.13 par yahi suite chalata hai; Railway par
+`.python-version` se 3.12 pin hai, code 3.10+ compatible hai.
 Tests network nahi use karte (Telegram API mock hai) aur docs-code match bhi
 check karte hain (README mein saare commands + env table, `.env.example` mein saare env vars).
 

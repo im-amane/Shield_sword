@@ -46,6 +46,7 @@ NEW_MEMBER_LINK_HOURS=_env_int("NEW_MEMBER_LINK_HOURS",24)
 BACKUP_DIR=os.environ.get("BACKUP_DIR","").strip() or "backups"
 BACKUP_KEEP=_env_int("BACKUP_KEEP",7)
 BACKUP_INTERVAL_HOURS=_env_int("BACKUP_INTERVAL_HOURS",24)
+MEDIA_RETENTION_DAYS=_env_int("MEDIA_RETENTION_DAYS",90)  # 0 = media history hamesha rakho
 # Photo overrides: Telegram file_id, https URL, or local path. Empty = embedded Sentinel art.
 WELCOME_BANNER=os.environ.get("WELCOME_BANNER","") or os.environ.get("WELCOME_PHOTO_URL","")
 BOT_PROFILE_PHOTO=os.environ.get("BOT_PROFILE_PHOTO","") or os.environ.get("PROFILE_PHOTO_URL","")
@@ -62,6 +63,7 @@ _INT_ENV_RANGES = {
     "RAID_WINDOW_SECONDS": (1, None), "RAID_MODE_SECONDS": (1, None),
     "CAPTCHA_SECONDS": (1, None), "NEW_MEMBER_LINK_HOURS": (0, None),
     "BACKUP_KEEP": (0, None), "BACKUP_INTERVAL_HOURS": (0, None),
+    "MEDIA_RETENTION_DAYS": (0, 3650), "AI_PROVIDER_THRESHOLD": (0, 100),
     "AI_REVIEW_THRESHOLD": (0, 100), "AI_ACTION_THRESHOLD": (0, 100),
     "AI_TIMEOUT_SECONDS": (1, 15), "AI_RATE_LIMIT_PER_MINUTE": (1, 600),
     "AI_CACHE_TTL_SECONDS": (0, 86400),
@@ -207,12 +209,15 @@ class DuplicateGuard:
     """Same normalized text repeated quickly = spam."""
     def __init__(self, limit=3, window=60):
         self.limit,self.window,self.seen=limit,window,defaultdict(deque)
-    def check(self, chat_id, user_id, text, now=None):
+    def count(self, chat_id, user_id, text, now=None):
+        """Window mein yehi text kitni baar aaya (is message samet)."""
         now=now or time.time()
         key=(chat_id,user_id,hashlib.sha1(normalize_text(text).encode()).hexdigest())
         q=self.seen[key]
         while q and q[0] < now-self.window: q.popleft()
-        q.append(now); return len(q)>=self.limit
+        q.append(now); return len(q)
+    def check(self, chat_id, user_id, text, now=None):
+        return self.count(chat_id, user_id, text, now=now) >= self.limit
 
 def normalize_text(text):
     return re.sub(r"\s+"," ",(text or "").strip().lower())
@@ -290,7 +295,9 @@ def db():
     if "last_error" not in cols:
         conn.execute("ALTER TABLE scheduled_posts ADD COLUMN last_error TEXT DEFAULT ''")
     # Second-stage AI review: additive only; old posts default to no review state.
-    for col, ddl in (("review_status", "TEXT DEFAULT ''"),
+    for col, ddl in (("failure_notified", "INTEGER DEFAULT 0"),
+                     ("failed_at", "INTEGER DEFAULT 0"),
+                     ("review_status", "TEXT DEFAULT ''"),
                      ("ai_risk", "INTEGER DEFAULT 0"),
                      ("ai_reason", "TEXT DEFAULT ''"),
                      ("reviewed_by", "INTEGER DEFAULT 0"),
@@ -354,21 +361,32 @@ def audit_lines(conn, actions=None, limit=12):
             f"{chat_title(conn,cid)[:28]} · actor {ac} → target {tg}"
             for ts,cid,ac,tg,a in rows]
 def owner_stats_lines(conn):
-    q=lambda sql,*a: conn.execute(sql,a).fetchone()[0]
-    day=int(time.time())-86400
+    # SQL strings f-string ke bahar: Python 3.10+ par bhi chalega
+    # (3.12 se pehle f-string expression mein backslash/escaped quote nahi chalta).
+    q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]
+    day = int(time.time()) - 86400
+    groups = q("SELECT COUNT(*) FROM chats WHERE type IN ('group','supergroup')")
+    channels = q("SELECT COUNT(*) FROM chats WHERE type='channel'")
+    members = q("SELECT COUNT(*) FROM members")
+    unique_users = q("SELECT COUNT(DISTINCT user_id) FROM members")
+    strikes = q("SELECT COALESCE(SUM(count),0) FROM strikes")
+    audit_24h = q("SELECT COUNT(*) FROM audit WHERE ts>?", day)
+    reports = q("SELECT COUNT(*) FROM reports")
+    copyright_reports = q("SELECT COUNT(*) FROM copyright_reports")
+    appeals = q("SELECT COUNT(*) FROM appeals WHERE status='pending'")
+    gbans = q("SELECT COUNT(*) FROM gbans")
+    scheduled = q("SELECT COUNT(*) FROM scheduled_posts WHERE done=0")
+    failed = q("SELECT COUNT(*) FROM scheduled_posts WHERE failed_at>0")
+    raid_chats = sum(1 for c in raid_guard.raid_until if raid_guard.in_raid(c))
     return [
-      f"👥 Groups: {q('SELECT COUNT(*) FROM chats WHERE type IN (\'group\',\'supergroup\')')}"
-      f" · 📢 Channels: {q('SELECT COUNT(*) FROM chats WHERE type=\'channel\'')}",
-      f"👤 Members recorded: {q('SELECT COUNT(*) FROM members')}"
-      f" · Unique users: {q('SELECT COUNT(DISTINCT user_id) FROM members')}",
-      f"🛡️ Guard strikes: {q('SELECT COALESCE(SUM(count),0) FROM strikes')}"
-      f" · Audit 24h: {q('SELECT COUNT(*) FROM audit WHERE ts>?',day)}",
-      f"🚨 Reports: {q('SELECT COUNT(*) FROM reports')}"
-      f" · © Reports: {q('SELECT COUNT(*) FROM copyright_reports')}"
-      f" · Appeals pending: {q('SELECT COUNT(*) FROM appeals WHERE status=\'pending\'')}",
-      f"⛔ Global bans: {q('SELECT COUNT(*) FROM gbans')}"
-      f" · ⏰ Scheduled pending: {q('SELECT COUNT(*) FROM scheduled_posts WHERE done=0')}",
-      f"🚨 Raid mode chats: {sum(1 for c in raid_guard.raid_until if raid_guard.in_raid(c))}"]
+      f"👥 Groups: {groups} · 📢 Channels: {channels}",
+      f"👤 Members recorded: {members} · Unique users: {unique_users}",
+      f"🛡️ Guard strikes: {strikes} · Audit 24h: {audit_24h}",
+      f"🚨 Reports: {reports} · © Reports: {copyright_reports}"
+      f" · Appeals pending: {appeals}",
+      f"⛔ Global bans: {gbans} · ⏰ Scheduled pending: {scheduled}"
+      f" · ❌ Scheduled failed: {failed}",
+      f"🚨 Raid mode chats: {raid_chats}"]
 def member_row(conn, chat_id, user_id):
     cur=conn.execute("SELECT chat_id,user_id,username,first_name,last_name,joined_at,last_seen,msg_count,status,verified FROM members WHERE chat_id=? AND user_id=?",(chat_id,user_id))
     r=cur.fetchone()
@@ -812,6 +830,28 @@ def record_media(conn, chat_id, file_unique_id, user_id, message_id):
     conn.execute("INSERT OR IGNORE INTO media_seen(chat_id,file_unique_id,user_id,message_id,ts) VALUES(?,?,?,?,?)",
                  (chat_id,file_unique_id,user_id,message_id,int(time.time()))); conn.commit()
     return False
+def sweep_media_retention(conn, now=None, force=False):
+    """Purani media_seen history saaf karo (roz ek baar, har message par nahi).
+
+    MEDIA_RETENTION_DAYS=0 matlab history hamesha rakho. Sirf media_seen
+    table chhuta hai; audit/unrelated records kabhi delete nahi hote.
+    Cleanup fail ho to bot rukta nahi, 0 return hota hai.
+    """
+    try:
+        if MEDIA_RETENTION_DAYS <= 0:
+            return 0
+        now = int(now or time.time())
+        last = int(get_setting(conn, 0, "media_retention_sweep_ts", "0") or 0)
+        if not force and last and now - last < 86400:
+            return 0
+        set_setting(conn, 0, "media_retention_sweep_ts", str(now))
+        cutoff = now - MEDIA_RETENTION_DAYS * 86400
+        cur = conn.execute(
+            "DELETE FROM media_seen WHERE ts>0 AND ts<?", (cutoff,))
+        conn.commit()
+        return cur.rowcount or 0
+    except Exception:
+        return 0
 def add_copyright_report(conn, chat_id, reporter, target, message_id, reason):
     cur=conn.execute("INSERT INTO copyright_reports(chat_id,reporter,target,message_id,reason,ts) VALUES(?,?,?,?,?,?)",
                      (chat_id,reporter,target,message_id,reason,int(time.time()))); conn.commit()
@@ -1016,7 +1056,7 @@ def send_profile_photo(chat_id, user_id, caption, **kw):
 
 _admin_cache = {}  # (chat_id,user_id) -> (expiry, bool); API calls kam
 def is_admin(chat_id, user_id):
-    if user_id == OWNER_ID:
+    if OWNER_ID and user_id == OWNER_ID:
         return True
     key = (chat_id, user_id)
     hit = _admin_cache.get(key)
@@ -1600,6 +1640,13 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
         lines = [f"#{i} {time.strftime('%d %b %H:%M UTC', time.gmtime(d))} → {ch}: "
                  f"{'[AI HELD] ' if status == 'held' else ''}{t[:60]}"
                  for i, ch, t, d, status, _risk in rows] or ["Koi scheduled post nahi. /schedule 2h text"]
+        failed = conn.execute(
+            "SELECT id,channel,last_error FROM scheduled_posts "
+            "WHERE chat_id=? AND failed_at>0 ORDER BY failed_at DESC LIMIT 5",
+            (chat_id,)).fetchall()
+        if failed:
+            lines += ["❌ Final failed (record safe hai):"] + [
+                f"#{i} → {ch}: {err or 'send failed'}" for i, ch, err in failed]
         return card("⏰ Scheduled Channel Posts", lines +
                     ["Hatao: /unschedule id"]), _kb([
             [_btn("Channel", "m:channel")] + _back_admin()])
@@ -1771,14 +1818,33 @@ def sweep_scheduled(conn, now=None):
                              (post_id,)).fetchone()
             attempts=(row[0] if row and row[0] else 0)+1
             if attempts>=3:
-                conn.execute("UPDATE scheduled_posts SET done=1,attempts=?,last_error=? WHERE id=?",
-                             (attempts,"send failed x3",post_id))
+                # Final failure: record safe rakho, owner ko sirf ek baar batao.
+                failed_at=int(now or time.time())
+                conn.execute("UPDATE scheduled_posts SET done=1,attempts=?,"
+                             "last_error=?,failed_at=? WHERE id=?",
+                             (attempts,"send failed x3 (final)",failed_at,post_id))
+                conn.commit()
+                log_admin(f"Scheduled post #{post_id} -> {channel} FINAL FAIL "
+                          f"attempt {attempts}/3", conn,chat_id,0,0,"schedule-fail")
+                row=conn.execute("SELECT failure_notified FROM scheduled_posts "
+                                 "WHERE id=?",(post_id,)).fetchone()
+                if OWNER_ID and not (row and row[0]):
+                    send(OWNER_ID,
+                         f"❌ Scheduled post #{post_id} final fail ho gaya.\n"
+                         f"Destination: {channel}\n"
+                         "3 attempts ke baad bhi send nahi hua. Post record "
+                         "database mein safe hai, dobara schedule kar sakte ho. "
+                         "Channel mein bot admin hai ya nahi, check kar lo.",
+                         reply=False, banner="alert",
+                         reply_markup=_kb([HOME_ROW]))
+                    conn.execute("UPDATE scheduled_posts SET failure_notified=1 "
+                                 "WHERE id=?",(post_id,)); conn.commit()
             else:
                 conn.execute("UPDATE scheduled_posts SET attempts=?,last_error=?,due=? WHERE id=?",
                              (attempts,"send failed",int(now or time.time())+300,post_id))
-            conn.commit()
-            log_admin(f"Scheduled post #{post_id} -> {channel} FAIL attempt {attempts}/3",
-                      conn,chat_id,0,0,"schedule")
+                conn.commit()
+                log_admin(f"Scheduled post #{post_id} -> {channel} FAIL attempt {attempts}/3",
+                          conn,chat_id,0,0,"schedule")
 
 def daily_report_text(conn, now=None):
     """Owner daily summary: Amane akela owner, bots saara kaam karte hain."""
@@ -2618,7 +2684,8 @@ def _handle(msg, conn, edited=False):
             if reason in ("link","new-member promo") and \
                     links_all_allowed(text,allowed_domains(conn,chat_id)):
                 reason=""  # allowlisted domain hai
-            if not reason and dup_guard.check(chat_id,uid,text): reason="duplicate spam"
+            dup_count=dup_guard.count(chat_id,uid,text) if not reason and text else 0
+            if not reason and dup_count>=dup_guard.limit: reason="duplicate spam"
             if not reason and flood.check(uid): reason="flood"
             if reason:
                 api("deleteMessage", chat_id=chat_id, message_id=msg["message_id"])
@@ -2629,7 +2696,8 @@ def _handle(msg, conn, edited=False):
             # message rehta hai. AI akela kabhi ban nahi karta.
             if ai_security is not None and get_setting(conn,chat_id,"ai_guard","on")=="on":
                 try:
-                    verdict = ai_security.assess(text, is_new_member=is_new)
+                    verdict = ai_security.assess(text, is_new_member=is_new,
+                                                 repeat_count=dup_count)
                 except Exception:
                     verdict = None
                 if verdict and verdict["decision"] == "action":
@@ -3019,7 +3087,7 @@ def main():
     print("[Sentinel] polling started", flush=True)
     offset = 0; last_backup = 0
     while True:
-        try: sweep_captcha(conn); sweep_scheduled(conn); sweep_daily_report(conn); sweep_zombie_cleanup(conn)
+        try: sweep_captcha(conn); sweep_scheduled(conn); sweep_daily_report(conn); sweep_zombie_cleanup(conn); sweep_media_retention(conn)
         except Exception as e: print(f"[sweep] {e}",flush=True)
         if BACKUP_INTERVAL_HOURS>0 and time.time()-last_backup >= BACKUP_INTERVAL_HOURS*3600:
             try:

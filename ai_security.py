@@ -71,6 +71,8 @@ def config():
         "review_threshold": review,
         "action_threshold": action,
         "rate_limit": min(600, max(1, _env_int("AI_RATE_LIMIT_PER_MINUTE", 30))),
+        # Provider kab bulaya jaye: kam = zyada coverage, zyada API calls/cost.
+        "provider_threshold": min(100, max(0, _env_int("AI_PROVIDER_THRESHOLD", 25))),
         "cache_ttl": min(86400, max(0, _env_int("AI_CACHE_TTL_SECONDS", 3600))),
     }
 
@@ -95,6 +97,10 @@ _RULES = [
      "multiple promotional links"),
     ("toxicity", 30, r"\b(kill yourself|kys|die bitch|hate you all)\b",
      "severe abusive language"),
+    ("scam", 35, r"\b(send|pay|transfer)\b.{0,30}\b(gift card|steam card|usdt|btc|eth|crypto)\b",
+     "asks for gift-card/crypto payment"),
+    ("scam", 35, r"\b(send|pay|transfer)\b.{0,60}\b(bc1[a-z0-9]{20,}|0x[a-f0-9]{40})\b",
+     "asks payment to a crypto wallet address"),
     ("urgency", 15, r"\b(urgent|hurry|limited time|last chance|act now|expires soon)\b",
      "pressure/urgency wording"),
 ]
@@ -131,6 +137,9 @@ def heuristic_assess(text, *, is_new_member=False, repeat_count=0):
         if "spam" not in categories:
             categories.append("spam")
         reasons.append("repeated coordinated-style message")
+    elif repeat_count == 2:
+        risk += 10
+        reasons.append("same message repeated")
     if is_new_member and risk:
         risk += 10
         reasons.append("new member")
@@ -240,7 +249,7 @@ def assess(text, *, is_new_member=False, repeat_count=0, opener=None):
         "source": "heuristic",
     }
     # Provider only for suspicious text: saves cost, limits data sharing.
-    if cfg["enabled"] and local["risk"] >= 25:
+    if cfg["enabled"] and local["risk"] >= cfg["provider_threshold"]:
         cache_key = hashlib.sha256(
             (cfg["model"] + "\0" + text[:1000]).encode()).hexdigest()
         cached = _cache.get(cache_key)
