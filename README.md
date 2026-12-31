@@ -55,6 +55,15 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   (join-velocity par owner alert, auto raid mode, unauthorised bots kicked).
 - Automated guard: link/bad-word/mention/caps/duplicate/flood/new-member-promo,
   edited messages bhi check, strikes: warn → 10m mute → 1h mute → ban.
+- **AI security** (`ai_security.py`, hybrid): local heuristic risk scoring
+  hamesha chalta hai (phishing/scam/impersonation/toxicity patterns). Host env
+  mein `AI_API_KEY` ho to suspicious message hi OpenAI-compatible provider ko
+  jata hai (sirf message text, user/chat data nahi), timeout/cache/rate-limit
+  ke saath. Provider fail = heuristic + rule guard waise hi chalega. High risk
+  (default 75+) = delete + strike ladder, medium (45+) = admin review alert
+  audit log mein, message rehta hai. AI akela kabhi ban nahi karta. Per-group
+  band karna ho to setting `ai_guard=off`. Scheduled post par bhi AI check
+  hota hai — alert aata hai, post auto-delete nahi hota.
 - Content locks (sticker/photo/video/forward/poll wagera types), blocklist
   words with action (`delete|warn|mute|ban`), link allowlist, approvals
   (guard/locks/captcha se chhoot).
@@ -142,7 +151,7 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 | `/disconnect` | PM connection band karo |
 | `/ping` | Bot online hai ya nahi |
 
-Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/admins` = admin list, `/entertainment` = game + music bots.
+Alias (menu mein nahi, phir bhi chalte hain): `/menu` = `/help`, `/admins` = admin list.
 
 Har command ki short description `/commands` mein milti hai. Owner commands
 (👑) alag hain — sirf owner ko dikhte hain, baki sab ke liye user + admin
@@ -275,6 +284,10 @@ hata sakta hai.
 | `NEW_MEMBER_LINK_HOURS` | | `24` | Naya unverified member itne ghante link/promo nahi bhej sakta |
 | `BACKUP_DIR` / `BACKUP_KEEP` / `BACKUP_INTERVAL_HOURS` | | `backups` / `7` / `24` | Auto backup jagah, kitne rakhe, kitne ghante mein (`0` = auto band) |
 | `WELCOME_BANNER` / `BOT_PROFILE_PHOTO` | | embedded art | Photo override: Telegram file_id, https URL ya local path |
+| `AI_API_KEY` | | — | AI provider key (OpenAI-compatible). Sirf host env mein; bina key heuristic-only |
+| `AI_ENABLED` / `AI_BASE_URL` / `AI_MODEL` | | auto / `https://api.openai.com/v1` / `gpt-4o-mini` | AI on/off, provider URL, model |
+| `AI_REVIEW_THRESHOLD` / `AI_ACTION_THRESHOLD` | | `45` / `75` | Risk score par review alert / delete+strike |
+| `AI_TIMEOUT_SECONDS` / `AI_RATE_LIMIT_PER_MINUTE` / `AI_CACHE_TTL_SECONDS` | | `4` / `30` / `3600` | Provider timeout, rate limit, cache |
 
 ## Tests
 ```bash

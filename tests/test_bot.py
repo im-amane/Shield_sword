@@ -884,17 +884,14 @@ class SecureAllCommunity(unittest.TestCase):
         self.c=main.db()
     def tearDown(self):
         main.api=self.orig_api; main.OWNER_ID=self.orig_owner; main._REPLY_CTX.clear()
-    def test_community_six_links_and_entertainment(self):
+    def test_community_six_links_no_entertainment(self):
         text,kb=main.menu_page("community",self.c,-5,{"id":9},is_admin_user=False)
         urls=[b.get("url","") for row in kb["inline_keyboard"] for b in row]
         for u in ("AniWorldUpdates","AniWorld_AnimeNews","AniWorldAnnouncements",
                   "weare_sword","you_know_support","ask_and_listen"):
             self.assertTrue(any(u in x for x in urls),u)
-        text,kb=main.menu_page("entertainment",self.c,-5,{"id":9})
-        urls=[b.get("url","") for row in kb["inline_keyboard"] for b in row]
-        self.assertTrue(any("Peakadvanture_bot" in x for x in urls))
-        self.assertTrue(any("telegram-vc-music-bot" in x for x in urls))
-        self.assertIn("assistant",text)
+        self.assertFalse(hasattr(main,"GAME_BOT_URL"))
+        self.assertFalse(hasattr(main,"MUSIC_BOT_USERNAME"))
     def test_community_no_numbers_and_sword_gate(self):
         text,kb=main.menu_page("community",self.c,-5,{"id":9},is_admin_user=False)
         self.assertNotIn("Step",text); self.assertNotIn("1.",text)
@@ -904,17 +901,6 @@ class SecureAllCommunity(unittest.TestCase):
         self.assertTrue(any(t.startswith("←") for t in labels))
         w=main.welcome_text(self.c,-5,{"first_name":"A"},{"title":"G"})
         self.assertIn("weare_sword",w)
-        # gate: join nahi = False, joined = True, check fail = None (fail-open)
-        main.api=lambda m,**kw:{"ok":True,"result":{"status":"left"}}
-        self.assertEqual(main.gate_status(99)[2],"weare_sword")
-        main.api=lambda m,**kw:{"ok":True,"result":{"status":"member"}}
-        self.assertIs(main.gate_status(99),True)
-        main.api=lambda m,**kw:None
-        self.assertIs(main.gate_status(12345),True)  # check fail = fail-open
-        t,kb=main.gate_card()
-        urls=[b.get("url","") for r in kb["inline_keyboard"] for b in r]
-        self.assertIn("https://t.me/weare_sword",urls)
-        self.assertTrue(any("Joined" in b["text"] for r in kb["inline_keyboard"] for b in r))
         # /start private bina join = menu khulega (soft links, force nahi)
         main.api=lambda m,**kw:(self.calls.append((m,kw)),
             {"ok":True,"result":{"status":"left"}})[1]
@@ -923,8 +909,6 @@ class SecureAllCommunity(unittest.TestCase):
                      "from":{"id":99,"first_name":"A"}},self.c)
         sent=str(self.calls)
         self.assertIn("Quick Start",sent)
-        rows=main.cross_link_row(0); self.assertEqual(len(rows),2)
-        self.assertNotEqual(main.cross_link_row(0),main.cross_link_row(1))
     def test_chainpost_no_numbers(self):
         for i in range(1,7):
             t=main.chainpost_text(i)

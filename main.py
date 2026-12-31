@@ -8,7 +8,8 @@ Env: BOT_TOKEN, OWNER_ID required. Optional: DATABASE_PATH, MAIN_GROUP_URL,
 ADMIN_LOG_CHAT_ID, BAD_WORDS, BOT_USERNAME, CHANNEL_ID, RAID_WARN_JOINS,
 RAID_JOINS, RAID_WINDOW_SECONDS, RAID_MODE_SECONDS, CAPTCHA_SECONDS,
 NEW_MEMBER_LINK_HOURS, BACKUP_DIR, BACKUP_KEEP, BACKUP_INTERVAL_HOURS,
-WELCOME_BANNER, BOT_PROFILE_PHOTO
+WELCOME_BANNER, BOT_PROFILE_PHOTO, AI_API_KEY, AI_BASE_URL, AI_MODEL,
+AI_ENABLED, AI_REVIEW_THRESHOLD, AI_ACTION_THRESHOLD (AI security, optional)
 (legacy aliases WELCOME_PHOTO_URL / PROFILE_PHOTO_URL bhi chalte hain).
 Secrets live only in host env vars - never in chat or GitHub.
 """
@@ -19,6 +20,10 @@ except Exception:  # assets optional - text fallback everywhere
     BANNER_JPG_B64 = LOGO_JPG_B64 = ""
     CATEGORY_BANNERS_B64 = {}
 from collections import defaultdict, deque
+try:
+    import ai_security
+except Exception:  # AI layer optional - rule guard hamesha chalega
+    ai_security = None
 
 TOKEN = os.environ.get("BOT_TOKEN", "")
 try:
@@ -58,13 +63,8 @@ ANI_CHAIN=[
   ("🆘","You Know Support","you_know_support","group","Madad chahiye? Yahan poochho"),
   ("🎧","Ask and Listen","ask_and_listen","group","Sawaal poochho, sabki suno"),
 ]
-ANI_CHANNELS=[(f"{e} {n}",f"https://t.me/{u}") for e,n,u,k,b in ANI_CHAIN if k=="channel"]
-ANI_GROUPS=[(f"{e} {n}",f"https://t.me/{u}") for e,n,u,k,b in ANI_CHAIN if k=="group"]
 GATE_CHAT="@weare_sword"  # Sentinel use karne ke liye ye group join zaruri
 GATE_URL="https://t.me/weare_sword"
-GAME_BOT_URL=os.environ.get("GAME_BOT_URL","https://t.me/Peakadvanture_bot").strip()
-MUSIC_BOT_USERNAME=os.environ.get("MUSIC_BOT_USERNAME","").strip().lstrip("@")
-MUSIC_REPO_URL="https://github.com/im-amane/telegram-vc-music-bot"
 LINK_RE = re.compile(r"(https?://|t\.me/|www\.)", re.I)
 
 RULES = ("🛡️ Ani World Rules\n"
@@ -204,6 +204,14 @@ def db():
     conn.execute("""CREATE TABLE IF NOT EXISTS chats(chat_id INTEGER PRIMARY KEY,title TEXT,
       type TEXT,username TEXT,bot_status TEXT,first_seen INTEGER,last_seen INTEGER)""")
     conn.execute("CREATE TABLE IF NOT EXISTS appeals(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id INTEGER,user_id INTEGER,reason TEXT,ts INTEGER,status TEXT DEFAULT 'pending')")
+    # AI upgrade (safe, additive): captcha/raid persistence + scheduled retry
+    conn.execute("CREATE TABLE IF NOT EXISTS pending_captcha(chat_id INTEGER,user_id INTEGER,answer INTEGER,expiry INTEGER,PRIMARY KEY(chat_id,user_id))")
+    conn.execute("CREATE TABLE IF NOT EXISTS raid_state(chat_id INTEGER PRIMARY KEY,until_ts INTEGER)")
+    cols={r[1] for r in conn.execute("PRAGMA table_info(scheduled_posts)")}
+    if "attempts" not in cols:
+        conn.execute("ALTER TABLE scheduled_posts ADD COLUMN attempts INTEGER DEFAULT 0")
+    if "last_error" not in cols:
+        conn.execute("ALTER TABLE scheduled_posts ADD COLUMN last_error TEXT DEFAULT ''")
     return conn
 
 def upsert_member(conn, chat_id, user, now=None, joined=False, count_msg=False, status=None, verified=None):
@@ -264,7 +272,7 @@ def owner_stats_lines(conn):
     q=lambda sql,*a: conn.execute(sql,a).fetchone()[0]
     day=int(time.time())-86400
     return [
-      f"👥 Groups: {q(chr(39).join(['SELECT COUNT(*) FROM chats WHERE type IN (','group',',','supergroup',')'])) if False else q("SELECT COUNT(*) FROM chats WHERE type IN ('group','supergroup')")}"
+      f"👥 Groups: {q("SELECT COUNT(*) FROM chats WHERE type IN ('group','supergroup')")}"
       f" · 📢 Channels: {q("SELECT COUNT(*) FROM chats WHERE type='channel'")}",
       f"👤 Members recorded: {q('SELECT COUNT(*) FROM members')}"
       f" · Unique users: {q('SELECT COUNT(DISTINCT user_id) FROM members')}",
@@ -936,12 +944,19 @@ def send_profile_photo(chat_id, user_id, caption, **kw):
     if fid and _ok(send_photo(chat_id, fid, caption, **kw)): return True
     send(chat_id, caption, **kw); return False
 
+_admin_cache = {}  # (chat_id,user_id) -> (expiry, bool); API calls kam
 def is_admin(chat_id, user_id):
     if user_id == OWNER_ID:
         return True
+    key = (chat_id, user_id)
+    hit = _admin_cache.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
     r = api("getChatMember", chat_id=chat_id, user_id=user_id)
-    return bool(r and r.get("result", {}).get("status") in ("administrator", "creator"))
-
+    result = bool(r and r.get("result", {}).get("status") in ("administrator", "creator"))
+    if r and r.get("ok"):  # API fail par cache nahi, agli baar phir try
+        _admin_cache[key] = (time.time() + 60, result)
+    return result
 def log_admin(text, conn=None, chat_id=0, actor=0, target=0, action="log"):
     """Admin log: audit table (always) + ADMIN_LOG_CHAT_ID channel if set."""
     if conn is not None:
@@ -962,7 +977,7 @@ def guard_strike(conn, chat_id, user, reason):
         api("banChatMember",chat_id=chat_id,user_id=uid)
         upsert_member(conn,chat_id,user,status="banned-auto")
     log_admin(f"Guard {reason} chat {chat_id} user {uid} strike {strikes} -> {action}",conn,chat_id,0,uid,"guard")
-    send(chat_id,f"🛡️ {user.get('first_name','')}, {reason} allowed nahi. Strike {strikes} — {action}."
+    send(chat_id,f"🛡️ Nice try, {user.get('first_name','')}. Security ne pakad liya — {reason} blocked. Strike {strikes} — {action}."
          + (f" ({secs//60} min)" if secs else "")+" /rules dekho.", reply=False)
     return strikes, action
 
@@ -1130,12 +1145,6 @@ def _kb(rows):
 HOME_ROW = [_btn("⌂ Home", "m:home")]
 def add_to_group_url():
     return f"https://t.me/{BOT_USERNAME}?startgroup=true" if BOT_USERNAME else ""
-def cross_link_row(seed=None):
-    """Rotating soft cross-links: har baar 2 alag Ani World chats, bina force."""
-    import time as _t
-    i=(int(_t.time())//3600 if seed is None else int(seed))%len(ANI_CHAIN)
-    return [{"text":f"{ANI_CHAIN[(i+j)%len(ANI_CHAIN)][0]} {ANI_CHAIN[(i+j)%len(ANI_CHAIN)][1].replace('AniWorld ','')}",
-             "url":f"https://t.me/{ANI_CHAIN[(i+j)%len(ANI_CHAIN)][2]}"} for j in range(2)]
 def main_keyboard():
     add = ({"text": "＋ Add to Group", "url": add_to_group_url()}
            if add_to_group_url() else _btn("＋ Add to Group", "m:addgroup"))
@@ -1266,23 +1275,6 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             rows.append([{"text":"＋ Add Sentinel to Group","url":add_to_group_url()}])
         rows.append([_btn("← Back","m:home"),_btn("✕ Cancel","m:cancel")])
         return community_chain_text(), _kb(rows)
-    if page == "entertainment":
-        rows=[[{"text":"▶ Peak Adventure Game Bot","url":GAME_BOT_URL},
-               {"text":"▶ Game Group Mein Add","url":GAME_BOT_URL+"?startgroup=true"}]]
-        if MUSIC_BOT_USERNAME:
-            rows.append([{"text":"Music Bot","url":f"https://t.me/{MUSIC_BOT_USERNAME}"},
-                         {"text":"Music Group Mein Add",
-                          "url":f"https://t.me/{MUSIC_BOT_USERNAME}?startgroup=true"}])
-        rows.append([{"text":"Music Bot Code (ready)","url":MUSIC_REPO_URL}])
-        rows.append([_btn("⌂ Community","m:community")]+HOME_ROW)
-        lines=["🎮 Game bot ready hai — button se kholo ya group mein add karo.",
-          "🎵 Music bot code ready hai; live karne ke liye chahiye:",
-          "1) alag assistant Telegram account + session (host env mein, chat/GitHub mein kabhi nahi)",
-          "2) host par BOT_TOKEN/API_ID/API_HASH/SESSION_STRING env",
-          "3) group voice chat mein /play test. Deploy Amane ke kehne par hi."]
-        if not MUSIC_BOT_USERNAME:
-            lines.append("Music bot username set hote hi yahan button aa jayega (MUSIC_BOT_USERNAME env).")
-        return card("🎮 Entertainment Bots",lines), _kb(rows)
     if page == "secure":
         return card("🛡️ Secure All — Ani World Setup",[
             "Ek tap mein is group ki saari automation ON ho jayegi:",
@@ -1571,7 +1563,7 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             _back_admin()])
     return main_menu_text(), main_keyboard()  # home / unknown page
 PAGE_PARENT = {"community": "home", "helpcenter": "home", "about": "home",
-    "owner": "home", "entertainment": "community", "member": "community",
+    "owner": "home", "member": "community",
     "profile": "community", "rules": "helpcenter", "commands": "helpcenter",
     "protection": "helpcenter", "admin": "home", "addgroup": "home",
     "secure": "admin", "manage": "admin", "security": "admin",
@@ -1623,31 +1615,93 @@ def register_bot_profile(api_func=None):
             scope={"type": "chat", "chat_id": OWNER_ID})
     return results
 
-pending_captcha = {}  # (chat_id,user_id) -> (answer, expiry_ts)
+pending_captcha = {}  # (chat_id,user_id) -> (answer, expiry_ts); DB me bhi save hota hai
+def _captcha_save(conn, chat_id, uid, ans, expiry):
+    pending_captcha[(chat_id, uid)] = (ans, expiry)
+    try:
+        conn.execute("INSERT OR REPLACE INTO pending_captcha VALUES(?,?,?,?)",
+                     (chat_id, uid, int(ans), int(expiry))); conn.commit()
+    except Exception:
+        pass
+def _captcha_clear(conn, chat_id, uid):
+    pending_captcha.pop((chat_id, uid), None)
+    try:
+        conn.execute("DELETE FROM pending_captcha WHERE chat_id=? AND user_id=?",
+                     (chat_id, uid)); conn.commit()
+    except Exception:
+        pass
+def _captcha_load(conn):
+    try:
+        for chat_id, uid, ans, expiry in conn.execute(
+                "SELECT chat_id,user_id,answer,expiry FROM pending_captcha"):
+            pending_captcha[(chat_id, uid)] = (ans, expiry)
+    except Exception:
+        pass
+def _raid_save(conn, chat_id):
+    try:
+        conn.execute("INSERT OR REPLACE INTO raid_state VALUES(?,?)",
+                     (chat_id, int(raid_guard.raid_until.get(chat_id, 0)))); conn.commit()
+    except Exception:
+        pass
+def _raid_load(conn):
+    try:
+        for chat_id, until_ts in conn.execute("SELECT chat_id,until_ts FROM raid_state"):
+            if until_ts and until_ts > time.time():
+                raid_guard.raid_until[chat_id] = until_ts
+    except Exception:
+        pass
 _fsub_cooldown = {}  # (chat_id,user_id) -> last force-subscribe warning ts
 flood = FloodGuard(); raid_guard = RaidGuard(); dup_guard = DuplicateGuard()
 
 def sweep_captcha(conn, now=None):
     """Unverified after CAPTCHA_SECONDS: kick (can rejoin), audit + log."""
     now=now or time.time()
+    _captcha_load(conn); _raid_load(conn)
     for (chat_id,uid),(ans,expiry) in list(pending_captcha.items()):
         if expiry<=now:
-            pending_captcha.pop((chat_id,uid),None)
+            _captcha_clear(conn,chat_id,uid)
             api("banChatMember",chat_id=chat_id,user_id=uid)
             api("unbanChatMember",chat_id=chat_id,user_id=uid,only_if_banned=True)
             upsert_member(conn,chat_id,{"id":uid},status="kicked-unverified")
             log_admin(f"Captcha timeout kick chat {chat_id} user {uid}",conn,chat_id,0,uid,"captcha-kick")
 
 def sweep_scheduled(conn, now=None):
-    """Due scheduled channel posts auto-post karo (automation)."""
+    """Due scheduled posts: success par hi done; fail par retry (max 3)."""
     for post_id,chat_id,channel,text in due_scheduled(conn,now):
-        conn.execute("UPDATE scheduled_posts SET done=1 WHERE id=?",(post_id,)); conn.commit()
+        if ai_security is not None:
+            try:
+                verdict = ai_security.assess(text)
+                if verdict["decision"] != "allow":
+                    log_admin(f"AI scheduled-post check #{post_id}: "
+                              f"{ai_security.summary_line(verdict)}",
+                              conn,chat_id,0,0,"ai-review")
+                    if OWNER_ID:
+                        send(OWNER_ID, f"⚠️ Scheduled post #{post_id} AI check: "
+                             f"{ai_security.summary_line(verdict)}. Post roka nahi gaya, review kar lo.",
+                             reply=False, reply_markup=_kb([HOME_ROW]))
+            except Exception:
+                pass  # AI fail = post normal chalega
         ref=parse_channel_ref(channel)
         r=api("sendMessage",chat_id=ref,text=text,
               protect_content=get_setting(conn,chat_id,"protect","off")=="on")
-        log_admin(f"Scheduled post #{post_id} -> {channel} {'ok' if _ok(r) else 'FAIL'}",
-                  conn,chat_id,0,0,"schedule")
-
+        if _ok(r):
+            conn.execute("UPDATE scheduled_posts SET done=1 WHERE id=?",(post_id,))
+            conn.commit()
+            log_admin(f"Scheduled post #{post_id} -> {channel} ok",
+                      conn,chat_id,0,0,"schedule")
+        else:
+            row=conn.execute("SELECT attempts FROM scheduled_posts WHERE id=?",
+                             (post_id,)).fetchone()
+            attempts=(row[0] if row and row[0] else 0)+1
+            if attempts>=3:
+                conn.execute("UPDATE scheduled_posts SET done=1,attempts=?,last_error=? WHERE id=?",
+                             (attempts,"send failed x3",post_id))
+            else:
+                conn.execute("UPDATE scheduled_posts SET attempts=?,last_error=?,due=? WHERE id=?",
+                             (attempts,"send failed",int(now or time.time())+300,post_id))
+            conn.commit()
+            log_admin(f"Scheduled post #{post_id} -> {channel} FAIL attempt {attempts}/3",
+                      conn,chat_id,0,0,"schedule")
 def daily_report_text(conn, now=None):
     """Owner daily summary: Amane akela owner, bots saara kaam karte hain."""
     now=int(now or time.time()); day=now-86400
@@ -1746,6 +1800,7 @@ def _handle(msg, conn, edited=False):
             log_admin(f"⚠️ Raid warning chat {chat_id}: {count} joins/{RAID_WINDOW}s",conn,chat_id,0,m["id"],"raid-warn")
             if OWNER_ID: send(OWNER_ID,f"⚠️ Ani World raid warning: chat {chat_id}, {count} joins in {RAID_WINDOW}s.",no_buttons=True,raw=True)
         if level=="raid":
+            _raid_save(conn,chat_id)
             log_admin(f"🚨 RAID MODE chat {chat_id}: {count} joins/{RAID_WINDOW}s, {RAID_MODE_SECONDS}s",conn,chat_id,0,m["id"],"raid-mode")
             if OWNER_ID: send(OWNER_ID,f"🚨 RAID MODE ON chat {chat_id} ({count} joins/{RAID_WINDOW}s). Naye member text-only + captcha.",no_buttons=True,raw=True)
             send(chat_id,"🚨 Raid protection ON hai. Naye members ko verify karna hoga.")
@@ -1756,7 +1811,7 @@ def _handle(msg, conn, edited=False):
                 send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("⌂ Community","m:community"),_btn("Rules","m:rules")],HOME_ROW]))
         elif get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
-            pending_captcha[(chat_id, m["id"])] = (ans, time.time()+CAPTCHA_SECONDS)
+            _captcha_save(conn, chat_id, m["id"], ans, time.time()+CAPTCHA_SECONDS)
             wtext=welcome_text(conn,chat_id,m,chat)
             verify_kb=_kb([[_btn("Main human hoon", f"m:verify:{m['id']}")],[_btn("⌂ Community","m:community")]])
             if get_setting(conn,chat_id,"welcome")=="on":
@@ -1776,11 +1831,11 @@ def _handle(msg, conn, edited=False):
         if int(text.strip()) != ans and time.time()<=expiry:
             send(chat_id, "❌ Galat jawab, dobara try karo — ya ✅ button dabao.")
             return
-        pending_captcha.pop((chat_id, uid),None)
+        _captcha_clear(conn,chat_id, uid)
         if int(text.strip()) == ans and time.time()<=expiry:
             upsert_member(conn,chat_id,user,verified=True)
             api("restrictChatMember",chat_id=chat_id,user_id=uid,permissions=FULL_PERMS)
-            send(chat_id, f"✅ Verified, {user.get('first_name','')}! Ani World mein swagat hai.")
+            send(chat_id, f"✅ Verified — verification complete, {user.get('first_name','')}! Entry officially approved — Ani World mein swagat hai.")
             log_admin(f"Verified chat {chat_id} user {uid}",conn,chat_id,uid,uid,"verified")
             return
     # content locks (non-admin, groups): locked type = delete
@@ -1850,9 +1905,15 @@ def _handle(msg, conn, edited=False):
         return
 
     if cmd == "/start":
-        send(chat_id, main_menu_text(), reply_markup=main_keyboard())
-    elif cmd in ("/community","/entertainment"):
-        t,kb=menu_page(cmd[1:],conn,chat_id,user,
+        if chat.get("type") == "private":
+            send(chat_id, "<b>🛡️ Sentinel online hai.</b>\n"
+                 "Group/channel security aur management — bina drama, full control.\n\n"
+                 + main_menu_text(), reply_markup=main_keyboard())
+        else:
+            send(chat_id, "<b>🛡️ Sentinel duty par hai.</b> Security active, group safe.\n\n"
+                 + main_menu_text(), reply_markup=main_keyboard())
+    elif cmd == "/community":
+        t,kb=menu_page("community",conn,chat_id,user,
                        is_admin_user=uid==OWNER_ID or is_admin(chat_id,uid))
         send(chat_id,t,reply_markup=kb)
     elif cmd == "/secure":
@@ -2161,7 +2222,7 @@ def _handle(msg, conn, edited=False):
             if cmd=="/raidmode":
                 mode=(args[0].lower() if args else "status")
                 if mode in ("on","off"):
-                    raid_guard.set_raid(chat_id,mode=="on")
+                    raid_guard.set_raid(chat_id,mode=="on"); _raid_save(conn,chat_id)
                     log_admin(f"Raid mode {mode} chat {chat_id} by {uid}",conn,chat_id,uid,0,"raidmode")
             page={"/members":"members","/logs":"logs","/raidmode":"raid","/settings":"settings"}[cmd]
             text,kb=menu_page(page,conn,chat_id,user,is_admin_user=True)
@@ -2511,6 +2572,27 @@ def _handle(msg, conn, edited=False):
                 api("deleteMessage", chat_id=chat_id, message_id=msg["message_id"])
                 guard_strike(conn,chat_id,user,reason)
                 return
+            # AI security (hybrid): rule guard ke upar extra context.
+            # High risk = delete + strike ladder; medium = admin review alert,
+            # message rehta hai. AI akela kabhi ban nahi karta.
+            if ai_security is not None and get_setting(conn,chat_id,"ai_guard","on")=="on":
+                try:
+                    verdict = ai_security.assess(text, is_new_member=is_new)
+                except Exception:
+                    verdict = None
+                if verdict and verdict["decision"] == "action":
+                    api("deleteMessage", chat_id=chat_id, message_id=msg["message_id"])
+                    log_admin(f"AI block chat {chat_id} user {uid}: "
+                              f"{ai_security.summary_line(verdict)}",
+                              conn,chat_id,0,uid,"ai-guard")
+                    guard_strike(conn,chat_id,user,
+                                 f"AI security ({','.join(verdict['categories']) or 'risk'} "
+                                 f"{verdict['risk']}/100)")
+                    return
+                if verdict and verdict["decision"] == "review":
+                    log_admin(f"AI review chat {chat_id} user {uid}: "
+                              f"{ai_security.summary_line(verdict)}",
+                              conn,chat_id,0,uid,"ai-review")
         if text.startswith("#") and len(text)>1:
             note=get_note(conn,chat_id,text[1:].split()[0])
             if note: send(chat_id,note,raw=True)
@@ -2545,7 +2627,7 @@ def handle(msg, conn, edited=False):
         return
     _handle(msg, conn, edited=edited)
 
-PAGE_CATEGORY = {"home":"home","community":"management","entertainment":"entertainment",
+PAGE_CATEGORY = {"home":"home","community":"management",
     "helpcenter":"help","commands":"help","rules":"help","about":"help","notes":"management",
     "filters":"management","members":"management","manage":"management","admin":"management",
     "settings":"management","logs":"management","approved":"security","blocklist":"security",
@@ -2589,38 +2671,6 @@ def edit_menu(msg, text, keyboard, category=None):
     send(chat_id,text,reply=False,reply_markup=keyboard,banner=cat)
     return False
 
-_gate_alert_ts={}
-GATE_CHAIN=[("💬","We Are Sword","weare_sword"),
-            ("📢","AniWorld Updates","AniWorldUpdates"),
-            ("📰","Anime News","AniWorld_AnimeNews"),
-            ("📣","Announcements","AniWorldAnnouncements"),
-            ("🆘","Support","you_know_support"),
-            ("🎧","Ask and Listen","ask_and_listen")]
-def gate_status(user_id):
-    """Agla missing chat tuple, sab joined to True. Check fail = us chat ko
-    skip (fail-open) + owner alert, user hamesha block nahi hoga."""
-    if OWNER_ID and user_id==OWNER_ID: return True
-    for sym,name,uname in GATE_CHAIN:
-        st=is_channel_member_result(api("getChatMember",chat_id="@"+uname,user_id=user_id))
-        if st is False: return (sym,name,uname)
-        if st is None:
-            now=int(time.time()); key=(user_id,uname)
-            if now-_gate_alert_ts.get(key,0)>3600:
-                _gate_alert_ts[key]=now
-                log_admin(f"Gate check fail @{uname} user {user_id}",None,0,user_id,0,"gate-check-fail")
-                if OWNER_ID:
-                    send(OWNER_ID,f"⚠️ Gate check fail: @{uname} mein bot ko admin banao.",no_buttons=True)
-    return True
-def gate_card(missing=None):
-    sym,name,uname=missing if isinstance(missing,tuple) else GATE_CHAIN[0]
-    text=(f"<b>{sym} {name} Join Karo</b>\n"
-          "Aage badhne ke liye ye join karna hai.\n\n"
-          f"<blockquote>{sym} <b>{name}</b>\n"
-          "✅ Join karke <b>Joined — Check</b> dabao</blockquote>")
-    kb=_kb([[{"text":f"{sym} Join {name}","url":f"https://t.me/{uname}"}],
-            [_btn("Joined — Check","m:gatecheck")],
-            [{"text":"★ Owner","url":OWNER_URL},_btn("✕ Cancel","m:cancel")]])
-    return text,kb
 def handle_callback(cb, conn):
     """Inline menu: button dabao, wahi message badal jata hai. Back = Home."""
     msg = cb.get("message") or {}
@@ -2637,7 +2687,7 @@ def handle_callback(cb, conn):
                 text="Ye button naye member ke liye hai.", show_alert=True); return
         api("answerCallbackQuery", callback_query_id=cb.get("id"), text="✅ Verified!")
         if (chat_id,uid) in pending_captcha:
-            pending_captcha.pop((chat_id,uid),None)
+            _captcha_clear(conn,chat_id,uid)
             upsert_member(conn,chat_id,user,verified=True)
             api("restrictChatMember",chat_id=chat_id,user_id=uid,permissions=FULL_PERMS)
             log_admin(f"Verified (button) chat {chat_id} user {uid}",conn,chat_id,uid,uid,"verified")
@@ -2799,7 +2849,7 @@ def handle_callback(cb, conn):
     elif page.startswith("raid:"):
         if admin_user:
             on=(not raid_guard.in_raid(eff_chat)) if page=="raid:toggle" else page=="raid:on"
-            raid_guard.set_raid(eff_chat,on)
+            raid_guard.set_raid(eff_chat,on); _raid_save(conn,eff_chat)
             toast="Raid mode "+("ON" if on else "OFF")
             log_admin(f"Raid mode {toast} chat {eff_chat} by {uid}",conn,eff_chat,uid,0,"raidmode")
         page="raid" if page in ("raid:on","raid:off") else "security"
