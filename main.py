@@ -9,7 +9,8 @@ ADMIN_LOG_CHAT_ID, BAD_WORDS, BOT_USERNAME, CHANNEL_ID, RAID_WARN_JOINS,
 RAID_JOINS, RAID_WINDOW_SECONDS, RAID_MODE_SECONDS, CAPTCHA_SECONDS,
 NEW_MEMBER_LINK_HOURS, BACKUP_DIR, BACKUP_KEEP, BACKUP_INTERVAL_HOURS,
 WELCOME_BANNER, BOT_PROFILE_PHOTO, AI_API_KEY, AI_BASE_URL, AI_MODEL,
-AI_ENABLED, AI_REVIEW_THRESHOLD, AI_ACTION_THRESHOLD (AI security, optional)
+AI_ENABLED, AI_REVIEW_THRESHOLD, AI_ACTION_THRESHOLD, AI_TIMEOUT_SECONDS,
+AI_RATE_LIMIT_PER_MINUTE, AI_CACHE_TTL_SECONDS, OWNER_USERNAME (optional)
 (legacy aliases WELCOME_PHOTO_URL / PROFILE_PHOTO_URL bhi chalte hain).
 Secrets live only in host env vars - never in chat or GitHub.
 """
@@ -30,7 +31,7 @@ try:
     OWNER_ID = int(os.environ.get("OWNER_ID", "0") or 0)
 except ValueError:
     OWNER_ID = 0  # galat OWNER_ID = owner commands band, bot crash nahi
-DB_PATH = os.environ.get("DATABASE_PATH", "aniworld.sqlite3")
+DB_PATH = os.environ.get("DATABASE_PATH", "").strip() or "aniworld.sqlite3"
 ADMIN_LOG_CHAT_ID = os.environ.get("ADMIN_LOG_CHAT_ID", "")
 BAD_WORDS = [w.strip().lower() for w in os.environ.get("BAD_WORDS", "").split(",") if w.strip()]
 def _env_int(name, default):
@@ -42,7 +43,7 @@ RAID_WINDOW=_env_int("RAID_WINDOW_SECONDS",60)
 RAID_MODE_SECONDS=_env_int("RAID_MODE_SECONDS",600)
 CAPTCHA_SECONDS=_env_int("CAPTCHA_SECONDS",180)
 NEW_MEMBER_LINK_HOURS=_env_int("NEW_MEMBER_LINK_HOURS",24)
-BACKUP_DIR=os.environ.get("BACKUP_DIR","backups")
+BACKUP_DIR=os.environ.get("BACKUP_DIR","").strip() or "backups"
 BACKUP_KEEP=_env_int("BACKUP_KEEP",7)
 BACKUP_INTERVAL_HOURS=_env_int("BACKUP_INTERVAL_HOURS",24)
 # Photo overrides: Telegram file_id, https URL, or local path. Empty = embedded Sentinel art.
@@ -52,6 +53,95 @@ BOT_USERNAME=os.environ.get("BOT_USERNAME","").lstrip("@")
 OWNER_USERNAME=os.environ.get("OWNER_USERNAME","im_amane").strip().lstrip("@") or "im_amane"
 OWNER_URL=f"https://t.me/{OWNER_USERNAME}"
 CHANNEL_ID=os.environ.get("CHANNEL_ID","").strip()  # default channel (@name ya -100 id), /setchannel se per-group override
+
+# ---------- deployment config validation ----------
+# Har env var ka inventory README + .env.example mein hai. Validator kabhi
+# secret values print/return nahi karta — sirf variable naam + masla batata hai.
+_INT_ENV_RANGES = {
+    "RAID_WARN_JOINS": (1, None), "RAID_JOINS": (1, None),
+    "RAID_WINDOW_SECONDS": (1, None), "RAID_MODE_SECONDS": (1, None),
+    "CAPTCHA_SECONDS": (1, None), "NEW_MEMBER_LINK_HOURS": (0, None),
+    "BACKUP_KEEP": (0, None), "BACKUP_INTERVAL_HOURS": (0, None),
+    "AI_REVIEW_THRESHOLD": (0, 100), "AI_ACTION_THRESHOLD": (0, 100),
+    "AI_TIMEOUT_SECONDS": (1, 15), "AI_RATE_LIMIT_PER_MINUTE": (1, 600),
+    "AI_CACHE_TTL_SECONDS": (0, 86400),
+}
+
+def validate_config(env=None):
+    """Startup config check. Returns {"errors": [...], "warnings": [...]}.
+
+    Errors = required cheez missing/galat (bot sahi nahi chalega).
+    Warnings = optional cheez galat/conflicting hai; default/fallback chalega,
+    bot crash nahi hoga. Optional integration configured hi nahi hai to
+    wo error nahi hai. Secret values kabhi shamil nahi hoti.
+    """
+    env = os.environ if env is None else env
+    get = lambda name: str(env.get(name, "") or "").strip()
+    errors, warnings = [], []
+    token = get("BOT_TOKEN")
+    if not token:
+        errors.append("BOT_TOKEN missing hai (Railway Variables mein BotFather token do)")
+    elif not re.fullmatch(r"\d+:[A-Za-z0-9_-]{20,}", token):
+        warnings.append("BOT_TOKEN ka format aam Telegram token jaisa nahi lagta; BotFather se dobara check karo")
+    owner = get("OWNER_ID")
+    if not owner:
+        errors.append("OWNER_ID missing hai (apna numeric Telegram user ID do)")
+    elif not owner.isdigit() or int(owner) <= 0:
+        errors.append("OWNER_ID positive numeric Telegram user ID hona chahiye (@username nahi)")
+    for name in ("BOT_USERNAME", "OWNER_USERNAME"):
+        value = get(name).lstrip("@")
+        if value and not re.fullmatch(r"[A-Za-z0-9_]{5,32}", value):
+            warnings.append(f"{name} valid Telegram username format mein nahi hai")
+    log_chat = get("ADMIN_LOG_CHAT_ID")
+    if log_chat and not re.fullmatch(r"-?\d+", log_chat):
+        warnings.append("ADMIN_LOG_CHAT_ID numeric chat ID hona chahiye; admin log nahi jayega")
+    channel = get("CHANNEL_ID")
+    if channel and not (re.fullmatch(r"@[A-Za-z0-9_]{5,32}", channel)
+                         or re.fullmatch(r"-100\d+", channel)):
+        warnings.append("CHANNEL_ID @channelname ya -100... numeric ID hona chahiye")
+    ints = {}
+    for name, (low, high) in _INT_ENV_RANGES.items():
+        raw = get(name)
+        if not raw:
+            continue
+        try:
+            value = int(raw)
+        except ValueError:
+            warnings.append(f"{name} integer nahi hai; default use hoga")
+            continue
+        ints[name] = value
+        if value < low or (high is not None and value > high):
+            warnings.append(f"{name} supported range se bahar hai; value clamp/default hogi")
+    if ints.get("RAID_WARN_JOINS", 20) > ints.get("RAID_JOINS", 50):
+        warnings.append("RAID_WARN_JOINS, RAID_JOINS se zyada hai; warn alert raid mode ke baad ayega")
+    if ints.get("AI_REVIEW_THRESHOLD", 45) > ints.get("AI_ACTION_THRESHOLD", 75):
+        warnings.append("AI_REVIEW_THRESHOLD, AI_ACTION_THRESHOLD se zyada hai; review threshold clamp hoga")
+    if ints.get("BACKUP_INTERVAL_HOURS", 24) == 0:
+        warnings.append("BACKUP_INTERVAL_HOURS=0 hai; auto backup band rahega (manual /backup chalega)")
+    db_path = get("DATABASE_PATH")
+    if db_path and db_path != ":memory:":
+        parent = os.path.dirname(os.path.abspath(db_path))
+        if not os.path.isdir(parent):
+            warnings.append("DATABASE_PATH ka folder abhi exist nahi karta; Railway volume mount/path check karo")
+    for primary, alias in (("WELCOME_BANNER", "WELCOME_PHOTO_URL"),
+                           ("BOT_PROFILE_PHOTO", "PROFILE_PHOTO_URL")):
+        if get(primary) and get(alias):
+            warnings.append(f"{primary} aur legacy {alias} dono set hain; {primary} use hoga")
+    ai_enabled_raw = get("AI_ENABLED").lower()
+    ai_key = get("AI_API_KEY")
+    if ai_enabled_raw and ai_enabled_raw not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
+        warnings.append("AI_ENABLED boolean nahi hai (true/false do); key ke hisab se auto hoga")
+    elif ai_enabled_raw in ("1", "true", "yes", "on") and not ai_key:
+        warnings.append("AI_ENABLED=true hai lekin AI_API_KEY nahi hai; sirf local heuristic chalega")
+    elif ai_enabled_raw in ("0", "false", "no", "off") and ai_key:
+        warnings.append("AI_API_KEY set hai lekin AI_ENABLED=false hai; provider call nahi hoga")
+    base_url = get("AI_BASE_URL")
+    if base_url and ai_security is not None and not ai_security._safe_base_url(base_url):
+        warnings.append("AI_BASE_URL valid HTTPS URL nahi hai; AI provider band rahega, heuristic chalega")
+    if get("AI_MODEL") and not ai_key:
+        warnings.append("AI_MODEL set hai lekin AI_API_KEY nahi hai; model abhi use nahi hoga")
+    return {"errors": errors, "warnings": warnings}
+
 LINK_RE = re.compile(r"(https?://|t\.me/|www\.)", re.I)
 
 RULES = ("🛡️ Group Rules\n"
@@ -2914,8 +3004,11 @@ def handle_my_chat_member(upd, conn):
                  "Group mein /setchannel karke post/schedule/protect chalu karo.",
                  reply=False,reply_markup=_kb([HOME_ROW]))
 def main():
-    if not TOKEN:
-        raise SystemExit("BOT_TOKEN env missing")
+    config_check = validate_config()
+    for warning in config_check["warnings"]:
+        print(f"[config] WARNING: {warning}", flush=True)
+    if config_check["errors"]:
+        raise SystemExit("Config error: " + "; ".join(config_check["errors"]))
     conn = db()
     api("deleteWebhook", drop_pending_updates=False)
     try:

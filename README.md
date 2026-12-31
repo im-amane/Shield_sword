@@ -261,34 +261,130 @@ hata sakta hai.
    Channel ke liye bot ko channel admin banao, phir group mein
    `/setchannel @username` — bas, management + guard shuru.
 
-## Environment variables
-| Variable | Required | Default | Kaam |
-|---|---|---|---|
-| `BOT_TOKEN` | ✅ | — | BotFather token. Sirf host env mein, kabhi chat/GitHub mein nahi |
-| `OWNER_ID` | ✅ | `0` | Owner ka Telegram user ID (panel/backup/gban) |
-| `OWNER_USERNAME` | | current owner default | Owner button ka Telegram username (bina `@`) |
-| `DATABASE_PATH` | | `aniworld.sqlite3` | SQLite file (host par persistent path do, jaise `/data/aniworld.sqlite3`) |
-| `ADMIN_LOG_CHAT_ID` | | — | Admin log channel/chat ID (bot wahan admin ho) |
-| `BAD_WORDS` | | — | Comma-separated bad words, jaise `word1,word2` |
-| `BOT_USERNAME` | | auto (`getMe`) | Add-to-group button ke liye; startup par khud mil jata hai |
-| `CHANNEL_ID` | | — | Default channel `@username` ya `-100...` ID; `/setchannel` se per-group override |
-| `RAID_WARN_JOINS` / `RAID_JOINS` | | `20` / `50` | Window mein itne join = owner alert / raid mode |
-| `RAID_WINDOW_SECONDS` / `RAID_MODE_SECONDS` | | `60` / `600` | Raid window / raid mode kitni der |
-| `CAPTCHA_SECONDS` | | `180` | Verify karne ka time, phir kick |
-| `NEW_MEMBER_LINK_HOURS` | | `24` | Naya unverified member itne ghante link/promo nahi bhej sakta |
-| `BACKUP_DIR` / `BACKUP_KEEP` / `BACKUP_INTERVAL_HOURS` | | `backups` / `7` / `24` | Auto backup jagah, kitne rakhe, kitne ghante mein (`0` = auto band) |
-| `WELCOME_BANNER` / `BOT_PROFILE_PHOTO` | | embedded art | Photo override: Telegram file_id, https URL ya local path |
-| `AI_API_KEY` | | — | AI provider key (OpenAI-compatible). Sirf host env mein; bina key heuristic-only |
-| `AI_ENABLED` / `AI_BASE_URL` / `AI_MODEL` | | auto / `https://api.openai.com/v1` / `gpt-4o-mini` | AI on/off, provider URL, model |
-| `AI_REVIEW_THRESHOLD` / `AI_ACTION_THRESHOLD` | | `45` / `75` | Risk score par review alert / delete+strike |
-| `AI_TIMEOUT_SECONDS` / `AI_RATE_LIMIT_PER_MINUTE` / `AI_CACHE_TTL_SECONDS` | | `4` / `30` / `3600` | Provider timeout, rate limit, cache |
+## Deployment guide (Railway)
+
+### 1. Required variables — sirf ye 2 lazmi hain
+| Variable | Required/Optional | Purpose | Default | Where to configure |
+|---|---|---|---|---|
+| `BOT_TOKEN` | REQUIRED | BotFather Telegram bot token | — | Railway Variables |
+| `OWNER_ID` | REQUIRED | Owner ka numeric Telegram user ID | — | Railway Variables |
+
+### 2. Optional + conditional variables (sab khali chhod sakte ho)
+| Variable | Required/Optional | Purpose | Default | Where to configure |
+|---|---|---|---|---|
+| `OWNER_USERNAME` | Optional | Owner button ka username (bina `@`) | `im_amane` | Railway Variables |
+| `BOT_USERNAME` | Internal/Optional | Bot username; khali ho to `getMe` se auto | auto | Railway Variables (sirf override) |
+| `CHANNEL_ID` | Optional | Default channel `@name` ya `-100...` ID | — | Railway Variables |
+| `ADMIN_LOG_CHAT_ID` | Optional | Admin/audit log chat numeric ID | — | Railway Variables |
+| `BAD_WORDS` | Optional | Extra bad words, comma-separated | — | Railway Variables |
+| `DATABASE_PATH` | Optional* | SQLite file path | `aniworld.sqlite3` | Railway Variables |
+| `BACKUP_DIR` | Optional | Backup folder | `backups` | Railway Variables |
+| `BACKUP_KEEP` | Optional | Kitne backups rakhe | `7` | Railway Variables |
+| `BACKUP_INTERVAL_HOURS` | Optional | Auto backup ghante; `0`=band | `24` | Railway Variables |
+| `RAID_WARN_JOINS` | Optional | Raid warning joins/window | `20` | Railway Variables |
+| `RAID_JOINS` | Optional | Raid mode joins/window | `50` | Railway Variables |
+| `RAID_WINDOW_SECONDS` | Optional | Raid window seconds | `60` | Railway Variables |
+| `RAID_MODE_SECONDS` | Optional | Raid mode duration seconds | `600` | Railway Variables |
+| `CAPTCHA_SECONDS` | Optional | Captcha verify time seconds | `180` | Railway Variables |
+| `NEW_MEMBER_LINK_HOURS` | Optional | Naye member link restriction ghante | `24` | Railway Variables |
+| `WELCOME_BANNER` | Optional | Welcome photo override (file_id/https URL/path) | embedded art | Railway Variables |
+| `BOT_PROFILE_PHOTO` | Optional | Bot profile photo override | — | Railway Variables |
+| `WELCOME_PHOTO_URL` | Optional (legacy) | `WELCOME_BANNER` ka purana alias | — | Mat do, naya naam use karo |
+| `PROFILE_PHOTO_URL` | Optional (legacy) | `BOT_PROFILE_PHOTO` ka purana alias | — | Mat do, naya naam use karo |
+| `AI_API_KEY` | Conditional | AI provider key; bina iske heuristic-only | — | Railway Variables |
+| `AI_ENABLED` | Optional | Provider on/off `true`/`false` | auto (key se) | Railway Variables |
+| `AI_BASE_URL` | Optional | OpenAI-compatible HTTPS endpoint | `https://api.openai.com/v1` | Railway Variables |
+| `AI_MODEL` | Optional | Provider model naam | `gpt-4o-mini` | Railway Variables |
+| `AI_REVIEW_THRESHOLD` | Optional | Risk 0-100 review alert | `45` | Railway Variables |
+| `AI_ACTION_THRESHOLD` | Optional | Risk 0-100 delete+strike | `75` | Railway Variables |
+| `AI_TIMEOUT_SECONDS` | Optional | Provider timeout 1-15s | `4` | Railway Variables |
+| `AI_RATE_LIMIT_PER_MINUTE` | Optional | Provider calls/minute 1-600 | `30` | Railway Variables |
+| `AI_CACHE_TTL_SECONDS` | Optional | AI cache 0-86400s | `3600` | Railway Variables |
+
+\* `DATABASE_PATH` technically optional hai, lekin Railway par persistent
+volume ke saath `/data/aniworld.sqlite3` strongly recommended hai, warna
+restart/redeploy par data reset ho sakta hai.
+
+**Internal/automatic — kuch dena nahi:** `BOT_USERNAME` `getMe` se aata hai,
+banner file_id cache aur saari tables/state SQLite mein auto banti hain.
+`PORT` zaruri nahi (bot long-polling hai). Railway ke `RAILWAY_*` variables
+code nahi padhta. Banner images embedded hain — upload kuch nahi karna.
+
+**Ab zaruri nahi / purane naam:** `WELCOME_PHOTO_URL`, `PROFILE_PHOTO_URL`
+(legacy alias, sirf purane setup ke liye), aur pehle hataye gaye
+`GAME_BOT_URL`, `MUSIC_BOT_USERNAME`, `MUSIC_REPO_URL`, `GATE_CHAT`,
+`GATE_URL`, `MAIN_GROUP_URL` — ye code ab padhta hi nahi, Railway se hata do.
+
+### 3. Railway setup (copyable checklist)
+1. Railway mein is repo se **ek hi** service banao. Start command
+   `railway.json` se auto hai: `python -m app.main` (Python 3.12 pin hai).
+2. Service → Variables mein ye paste karke asli values bharo:
+   ```text
+   BOT_TOKEN=<BotFather token>
+   OWNER_ID=<apna numeric Telegram user ID>
+   DATABASE_PATH=/data/aniworld.sqlite3
+   BACKUP_DIR=/data/backups
+   ```
+3. Persistent data chahiye to service mein Volume add karke mount path
+   `/data` rakho. Volume nahi hai to `DATABASE_PATH`/`BACKUP_DIR` hata do —
+   bot default path par chalega, bas restart par data reset ho sakta hai.
+4. AI provider chahiye to sirf ye aur add karo (warna skip):
+   ```text
+   AI_API_KEY=<provider key>
+   ```
+   Baaki `AI_*` defaults sahi hain; model/endpoint badalna ho tabhi do.
+5. Deploy karo. Ek hi token par **ek hi** polling service chalao — do
+   services same `BOT_TOKEN` par hongi to Telegram `getUpdates` conflict hoga.
+
+### 4. Bot token + Owner ID
+- Token: Telegram par @BotFather → `/newbot` → token copy karke sirf
+  Railway Variables mein dalo. Group Privacy off karo (`/setprivacy`).
+- Owner ID: apna numeric ID hai, `@username` nahi. Bot ko `/id` bhejo ya
+  kisi ID bot se pata karo, wahi number `OWNER_ID` mein dalo.
+
+### 5. AI provider configuration
+Bina key ke local heuristic + rule guard hamesha chalta hai. `AI_API_KEY`
+dalte hi sirf suspicious messages OpenAI-compatible provider ko jate hain
+(sirf message text — user/chat ID nahi). Provider fail/timeout/malformed
+response par heuristic fallback hai, bot crash nahi hota. Dusra provider ho
+to `AI_BASE_URL` (HTTPS) + `AI_MODEL` uske hisab se do.
+
+### 6. Database configuration
+SQLite hai, koi alag database server/URL nahi chahiye. Sirf
+`DATABASE_PATH` file ki jagah batata hai; tables auto banti hain, purana
+data destructive migration ke bina preserve rehta hai.
+
+### 7. First deployment + startup verification
+1. Deploy ke baad logs mein `[Sentinel] profile + ... commands registered`
+   aur `[Sentinel] polling started` dikhna chahiye.
+2. Galat optional value ho to `[config] WARNING: ...` line ayegi — bot
+   phir bhi chalega. Required missing ho to `Config error: ...` ke saath
+   process rukega aur variable ka naam saaf likha ayega (value kabhi nahi).
+3. Bot ko DM mein `/start` bhejo — banner reply ana chahiye. Phir group
+   mein add karke admin rights do (Delete, Restrict, Ban), `/id` check karo.
+
+### 8. Common configuration errors
+| Error / symptom | Wajah | Fix |
+|---|---|---|
+| `Config error: BOT_TOKEN missing` | Token variable nahi diya | Railway Variables mein `BOT_TOKEN` dalo |
+| `Config error: OWNER_ID missing` / positive numeric | ID nahi diya ya `@username` diya | Numeric user ID dalo |
+| `getUpdates` conflict | Same token par 2 services | Ek service band/delete karo |
+| Restart par data reset | Volume nahi / path ephemeral | Volume `/data` + `DATABASE_PATH=/data/aniworld.sqlite3` |
+| Database folder warning | `DATABASE_PATH` ka folder exist nahi | Volume mount path check karo ya variable hata do |
+| AI provider nahi chal raha | Key nahi, `AI_ENABLED=false`, ya HTTP URL | Key dalo, `AI_ENABLED` khali/true, `AI_BASE_URL` HTTPS rakho |
+| Owner commands nahi chalte | `OWNER_ID` galat number hai | `/id` se apna sahi numeric ID dalo |
+
+Poora inventory har variable ke format/default ke saath `.env.example`
+mein hai. Startup par `validate_config()` missing required, galat
+integer/boolean/URL/Telegram ID aur conflicting alias check karta hai —
+secret values kabhi log nahi hoti.
 
 ## Tests
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 Tests network nahi use karte (Telegram API mock hai) aur docs-code match bhi
-check karte hain (README mein saare commands, `.env.example` mein saare env vars).
+check karte hain (README mein saare commands + env table, `.env.example` mein saare env vars).
 
 ## Deploy note
 Free permanent host only (no card). `railway.json` start command
