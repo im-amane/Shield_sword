@@ -1,10 +1,10 @@
-"""Sentinel - Ani World Telegram channel + group management bot (stdlib only).
+"""Sentinel🛡️剣 - Telegram channel + group security/management bot (stdlib only).
 
 Scope sirf 4 cheezein: (1) channel + group management, (2) copyright-free
 protection, (3) security, (4) automation. Iske bahar kuch nahi.
 One file, no dependencies: long polling via urllib, SQLite records.
 
-Env: BOT_TOKEN, OWNER_ID required. Optional: DATABASE_PATH, MAIN_GROUP_URL,
+Env: BOT_TOKEN, OWNER_ID required. Optional: DATABASE_PATH,
 ADMIN_LOG_CHAT_ID, BAD_WORDS, BOT_USERNAME, CHANNEL_ID, RAID_WARN_JOINS,
 RAID_JOINS, RAID_WINDOW_SECONDS, RAID_MODE_SECONDS, CAPTCHA_SECONDS,
 NEW_MEMBER_LINK_HOURS, BACKUP_DIR, BACKUP_KEEP, BACKUP_INTERVAL_HOURS,
@@ -31,7 +31,6 @@ try:
 except ValueError:
     OWNER_ID = 0  # galat OWNER_ID = owner commands band, bot crash nahi
 DB_PATH = os.environ.get("DATABASE_PATH", "aniworld.sqlite3")
-MAIN_GROUP_URL = os.environ.get("MAIN_GROUP_URL", "")
 ADMIN_LOG_CHAT_ID = os.environ.get("ADMIN_LOG_CHAT_ID", "")
 BAD_WORDS = [w.strip().lower() for w in os.environ.get("BAD_WORDS", "").split(",") if w.strip()]
 def _env_int(name, default):
@@ -46,35 +45,23 @@ NEW_MEMBER_LINK_HOURS=_env_int("NEW_MEMBER_LINK_HOURS",24)
 BACKUP_DIR=os.environ.get("BACKUP_DIR","backups")
 BACKUP_KEEP=_env_int("BACKUP_KEEP",7)
 BACKUP_INTERVAL_HOURS=_env_int("BACKUP_INTERVAL_HOURS",24)
-# Photo overrides: Telegram file_id, https URL, or local path. Empty = embedded Ani World art.
+# Photo overrides: Telegram file_id, https URL, or local path. Empty = embedded Sentinel art.
 WELCOME_BANNER=os.environ.get("WELCOME_BANNER","") or os.environ.get("WELCOME_PHOTO_URL","")
 BOT_PROFILE_PHOTO=os.environ.get("BOT_PROFILE_PHOTO","") or os.environ.get("PROFILE_PHOTO_URL","")
 BOT_USERNAME=os.environ.get("BOT_USERNAME","").lstrip("@")
 OWNER_USERNAME=os.environ.get("OWNER_USERNAME","im_amane").strip().lstrip("@") or "im_amane"
 OWNER_URL=f"https://t.me/{OWNER_USERNAME}"
 CHANNEL_ID=os.environ.get("CHANNEL_ID","").strip()  # default channel (@name ya -100 id), /setchannel se per-group override
-# Ani World community (Amane, 2026-12-24): 3 channel + 3 group = 6 chats
-# Community chain: bina force, ek-ek step join karne ka soft chart (Step 1 -> 6)
-ANI_CHAIN=[
-  ("📢","AniWorld Updates","AniWorldUpdates","channel","Har nayi update sabse pehle yahan"),
-  ("📰","AniWorld Anime News","AniWorld_AnimeNews","channel","Anime ki taaza khabar, roz"),
-  ("📣","AniWorld Announcements","AniWorldAnnouncements","channel","Bade elaan aur events yahan"),
-  ("⚔️","We Are Sword","weare_sword","group","Main group — dost, baat-cheet, maza"),
-  ("🆘","You Know Support","you_know_support","group","Madad chahiye? Yahan poochho"),
-  ("🎧","Ask and Listen","ask_and_listen","group","Sawaal poochho, sabki suno"),
-]
-GATE_CHAT="@weare_sword"  # Sentinel use karne ke liye ye group join zaruri
-GATE_URL="https://t.me/weare_sword"
 LINK_RE = re.compile(r"(https?://|t\.me/|www\.)", re.I)
 
-RULES = ("🛡️ Ani World Rules\n"
+RULES = ("🛡️ Group Rules\n"
          "1. Respect everyone - no abuse, hate or harassment.\n"
          "2. No spam, flood or unsolicited promotion links.\n"
          "3. No spoilers without a spoiler tag.\n"
-         "4. Use official/legal sources for anime & manga.\n"
+         "4. Use official/legal sources for copyrighted content.\n"
          "5. Admins' word is final - appeal politely in DM.\n"
          "Break rules = warn → mute → ban.")
-WELCOME = ("Welcome to Ani World, {name}! 🥷\n"
+WELCOME = ("Welcome to {chat}, {name}! 🛡️\n"
            "Read /rules, say hi, and keep it copyright-free — "
            "sirf official/legal sources share karo.")
 
@@ -212,6 +199,14 @@ def db():
         conn.execute("ALTER TABLE scheduled_posts ADD COLUMN attempts INTEGER DEFAULT 0")
     if "last_error" not in cols:
         conn.execute("ALTER TABLE scheduled_posts ADD COLUMN last_error TEXT DEFAULT ''")
+    # Second-stage AI review: additive only; old posts default to no review state.
+    for col, ddl in (("review_status", "TEXT DEFAULT ''"),
+                     ("ai_risk", "INTEGER DEFAULT 0"),
+                     ("ai_reason", "TEXT DEFAULT ''"),
+                     ("reviewed_by", "INTEGER DEFAULT 0"),
+                     ("reviewed_at", "INTEGER DEFAULT 0")):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE scheduled_posts ADD COLUMN {col} {ddl}")
     return conn
 
 def upsert_member(conn, chat_id, user, now=None, joined=False, count_msg=False, status=None, verified=None):
@@ -272,15 +267,15 @@ def owner_stats_lines(conn):
     q=lambda sql,*a: conn.execute(sql,a).fetchone()[0]
     day=int(time.time())-86400
     return [
-      f"👥 Groups: {q("SELECT COUNT(*) FROM chats WHERE type IN ('group','supergroup')")}"
-      f" · 📢 Channels: {q("SELECT COUNT(*) FROM chats WHERE type='channel'")}",
+      f"👥 Groups: {q('SELECT COUNT(*) FROM chats WHERE type IN (\'group\',\'supergroup\')')}"
+      f" · 📢 Channels: {q('SELECT COUNT(*) FROM chats WHERE type=\'channel\'')}",
       f"👤 Members recorded: {q('SELECT COUNT(*) FROM members')}"
       f" · Unique users: {q('SELECT COUNT(DISTINCT user_id) FROM members')}",
       f"🛡️ Guard strikes: {q('SELECT COALESCE(SUM(count),0) FROM strikes')}"
       f" · Audit 24h: {q('SELECT COUNT(*) FROM audit WHERE ts>?',day)}",
       f"🚨 Reports: {q('SELECT COUNT(*) FROM reports')}"
       f" · © Reports: {q('SELECT COUNT(*) FROM copyright_reports')}"
-      f" · Appeals pending: {q("SELECT COUNT(*) FROM appeals WHERE status='pending'")}",
+      f" · Appeals pending: {q('SELECT COUNT(*) FROM appeals WHERE status=\'pending\'')}",
       f"⛔ Global bans: {q('SELECT COUNT(*) FROM gbans')}"
       f" · ⏰ Scheduled pending: {q('SELECT COUNT(*) FROM scheduled_posts WHERE done=0')}",
       f"🚨 Raid mode chats: {sum(1 for c in raid_guard.raid_until if raid_guard.in_raid(c))}"]
@@ -341,7 +336,7 @@ def fill_placeholders(template, user, chat):
     return (template.replace("{name}",name)
       .replace("{username}","@"+user["username"] if (user or {}).get("username") else name)
       .replace("{id}",str((user or {}).get("id","")))
-      .replace("{chat}",(chat or {}).get("title","Ani World")))
+      .replace("{chat}",(chat or {}).get("title","this group")))
 def card(title, lines):
     """Neat clean look: one consistent card style for every reply."""
     return title + "\n" + "─"*18 + ("\n" + "\n".join(lines) if lines else "")
@@ -376,12 +371,12 @@ def apply_secure_preset(conn, chat_id, actor=0):
     """Ek tap: saari automation ON. Baad mein har toggle button/command se badal sakte ho."""
     for k,v in SECURE_PRESET.items(): set_setting(conn,chat_id,k,v)
     for kind in SECURE_LOCKS: set_lock(conn,chat_id,kind,True)
-    if not get_setting(conn,chat_id,"channel",""):
-        set_setting(conn,chat_id,"channel","@AniWorldUpdates")
+    if CHANNEL_ID and not get_setting(conn,chat_id,"channel",""):
+        set_setting(conn,chat_id,"channel",str(CHANNEL_ID))
     record_audit(conn,chat_id,actor,0,"secure-preset","Secure All preset applied")
     return ["✅ Anti-link · Captcha · Welcome · Clean join/leave",
       "✅ Flood/duplicate/raid guard (hamesha auto) · 🌙 Night 23-7 IST · 🐌 Slow 5s",
-      "✅ © Copyright/piracy guard · Media guard · 🔗 Soft community chain (force nahi)",
+      "✅ © Copyright/piracy guard · Media guard · AI security guard",
       "ℹ️ Force-subscribe default OFF hai — owner chahe to /fsub on kare.",
       "✅ Channel post protection (forward/save band, jahan Telegram allow kare)",
       "🔒 Locks: links, forwards, inline, contacts, polls, location",
@@ -406,35 +401,11 @@ def message_lock_kind(msg):
     return ""
 def rules_text(conn, chat_id):
     return get_setting(conn,chat_id,"rules","") or RULES
-CHAIN_SOFT_LINE=("⚔️ Ani World se judna hai to We Are Sword bhi dekho: "
-  "https://t.me/weare_sword")
 def welcome_text(conn, chat_id, user, chat):
-    base=fill_placeholders(get_setting(conn,chat_id,"welcome_text","") or WELCOME, user, chat)
-    return base if "weare_sword" in base else base+"\n\n"+CHAIN_SOFT_LINE
-def community_chain_text():
-    """Ani World chats: symbol buttons, numbered chart nahi."""
-    return ("<b>🏠 Ani World Community</b>\n"
-            "Neeche symbol button dabao, seedha chat khul jayega 👇\n\n"
-            "<blockquote>⚔️ <b>We Are Sword</b> — main group\n"
-            "📢 <b>AniWorld Updates</b> — har update sabse pehle\n"
-            "📰 <b>Anime News</b> · 📣 <b>Announcements</b>\n"
-            "💬 <b>Support</b> · 🎧 <b>Ask and Listen</b></blockquote>")
-def chainpost_text(step):
-    """Har chat ke liye ready pinned-post text (bina number ke)."""
-    step=max(1,min(6,int(step)))
-    e,n,u,k,b=ANI_CHAIN[step-1]
-    lines=[f"{e} {n} mein swagat hai!", f"{b}.","",
-           "⚔️ Main group bhi dekho:",
-           "👉 https://t.me/weare_sword","",
-           "📢 Updates: https://t.me/AniWorldUpdates",
-           "📰 Anime News: https://t.me/AniWorld_AnimeNews",
-           "📣 Announcements: https://t.me/AniWorldAnnouncements",
-           "💬 Support: https://t.me/you_know_support",
-           "🎧 Ask and Listen: https://t.me/ask_and_listen"]
-    return "\n".join(lines)
+    return fill_placeholders(get_setting(conn,chat_id,"welcome_text","") or WELCOME, user, chat)
 def goodbye_text(conn, chat_id, user, chat):
     return fill_placeholders(get_setting(conn,chat_id,"goodbye_text","") or
-        "👋 {name} left {chat}. Sayonara, shinobi!", user, chat)
+        "👋 {name} left {chat}. Goodbye!", user, chat)
 # protection extras (research: Rose/Shieldy/Combot-style, original code)
 def add_gban(conn, user_id, reason=""):
     conn.execute("INSERT INTO gbans(user_id,reason,ts) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET reason=excluded.reason",
@@ -475,7 +446,7 @@ def approved_users(conn, chat_id):
 def create_federation(conn, name, owner_id):
     fed_id=uuid.uuid4().hex[:8]
     conn.execute("INSERT INTO federations(fed_id,name,owner_id,created) VALUES(?,?,?,?)",
-                 (fed_id,name or "Ani World Federation",owner_id,int(time.time()))); conn.commit()
+                 (fed_id,name or "Sentinel Federation",owner_id,int(time.time()))); conn.commit()
     return fed_id
 def federation(conn, fed_id):
     r=conn.execute("SELECT fed_id,name,owner_id FROM federations WHERE fed_id=?",
@@ -704,14 +675,24 @@ def add_scheduled(conn, chat_id, channel, text, due, created_by):
     cur=conn.execute("INSERT INTO scheduled_posts(chat_id,channel,text,due,created_by) VALUES(?,?,?,?,?)",
                      (chat_id,str(channel),text,int(due),created_by)); conn.commit(); return cur.lastrowid
 def scheduled_list(conn, chat_id):
-    return conn.execute("SELECT id,channel,text,due FROM scheduled_posts WHERE chat_id=? AND done=0 ORDER BY due LIMIT 15",
+    return conn.execute("SELECT id,channel,text,due,review_status,ai_risk FROM scheduled_posts WHERE chat_id=? AND done=0 ORDER BY due LIMIT 15",
                         (chat_id,)).fetchall()
 def unschedule(conn, chat_id, post_id):
     cur=conn.execute("DELETE FROM scheduled_posts WHERE id=? AND chat_id=? AND done=0",(post_id,chat_id))
     conn.commit(); return cur.rowcount>0
 def due_scheduled(conn, now=None):
-    return conn.execute("SELECT id,chat_id,channel,text FROM scheduled_posts WHERE done=0 AND due<=? ORDER BY due",
-                        (int(now or time.time()),)).fetchall()
+    """Due posts that may publish; AI-held posts are deliberately excluded."""
+    return conn.execute(
+        "SELECT id,chat_id,channel,text,review_status FROM scheduled_posts "
+        "WHERE done=0 AND due<=? AND COALESCE(review_status,'')!='held' "
+        "ORDER BY due", (int(now or time.time()),)).fetchall()
+def set_scheduled_review(conn, post_id, status, risk=0, reason="", reviewed_by=0):
+    conn.execute(
+        "UPDATE scheduled_posts SET review_status=?,ai_risk=?,ai_reason=?,"
+        "reviewed_by=?,reviewed_at=? WHERE id=?",
+        (status, int(risk or 0), str(reason or "")[:500], int(reviewed_by or 0),
+         int(time.time()), post_id))
+    conn.commit()
 def parse_schedule_when(token, now=None):
     """'10m'/'2h'/'1d' duration ya 'HH:MM' IST (aaj, beet gaya to kal) -> epoch, warna 0."""
     now=now or time.time(); t=(token or "").strip().lower()
@@ -808,20 +789,19 @@ def banner_category(text, explicit=None):
     if explicit in CATEGORY_BANNERS_B64:
         return explicit
     t = (text or "").lower()
-    if "security systems" in t or "sentinel · ani world" in t:
+    if "security systems" in t or "⬢ sentinel" in t or "quick start" in t:
         return "home"
     rules = [
         ("copyright", ("copyright", "dmca", "©", "piracy", "media guard", "repost")),
-        ("entertainment", ("entertainment", "peak adventure", "music bot", "game bot")),
         ("channel", ("channel", "force-subscribe", "scheduled post", "📢", "post protection")),
-        ("welcome", ("welcome to ani world", "swagat", "verified", "verify:", "goodbye")),
+        ("welcome", ("welcome to", "swagat", "verified", "verify:", "goodbye")),
         ("owner", ("owner", "sentinel panel", "backup", "global ban", "gban")),
         ("alert", ("unknown command", "🚨", "⚠️", "❌", "raid", "report admin", "alert")),
         ("security", ("secure", "security", "captcha", "anti-", "lock", "warn", "mute",
                       "ban", "kick", "spam", "flood", "strike", "guard", "night mode",
                       "slow", "blocklist", "approved", "federation", "fban")),
         ("help", ("help", "commands", "rules", "about sentinel", "guardian")),
-        ("management", ("community chain","chainpost","community", "member", "admin", "settings", "notes", "filter",
+        ("management", ("member", "admin", "settings", "notes", "filter",
                         "logs", "stats", "manage", "invite", "pin", "promote")),
     ]
     for cat, words in rules:
@@ -966,10 +946,13 @@ def log_admin(text, conn=None, chat_id=0, actor=0, target=0, action="log"):
                   banner=banner_category(text))
         except ValueError: pass  # galat chat id set hai, audit table mein log ho gaya
 
-def guard_strike(conn, chat_id, user, reason):
+def guard_strike(conn, chat_id, user, reason, allow_ban=True):
     """Automated guard strike: delete caller karta hai, yahan ladder + log + notice."""
     uid=user.get("id")
     strikes=add_strike(conn,chat_id,uid); action,secs=strike_action(strikes)
+    if action=="ban" and not allow_ban:
+        # AI-only action kabhi permanent ban nahi: repeat high risk par bhi mute.
+        action,secs="mute",3600
     if action=="mute":
         api("restrictChatMember",chat_id=chat_id,user_id=uid,
             permissions={"can_send_messages":False},until_date=int(time.time())+secs)
@@ -987,18 +970,18 @@ def send_document(chat_id, path, caption=""):
                       "document", os.path.basename(path), data, "application/octet-stream")
 
 # ---------- bot identity, about, command menu ----------
-BOT_NAME = "Sentinel🛡️剣 · Ani World"
-BOT_SHORT_DESCRIPTION = ("Ani World channel + group management: copyright guard, security, "
-                         "captcha, moderation and automation.")  # <=120 chars (Telegram limit)
-BOT_DESCRIPTION = ("🛡️ Sentinel — Ani World\'s automated guardian.\n\n"
+BOT_NAME = "Sentinel🛡️剣"
+BOT_SHORT_DESCRIPTION = ("Telegram channel + group security: AI guard, copyright guard, "
+                         "captcha, moderation and automation.")  # <=120 chars
+BOT_DESCRIPTION = ("🛡️ Sentinel — automated Telegram security guardian.\n\n"
     "Sirf 4 kaam: channel + group management, copyright-free protection, security aur automation. "
     "Welcome + captcha, raid/anti-spam guard, moderation, channel posts + scheduling, "
     "force-subscribe, admin logs aur automatic backups.\n\n"
     "Members ke liye: /rules, /member, /report, /dmca. Poori command list ke liye /help bhejo.")
-ABOUT = ("<b>🛡️ About Sentinel · Ani World 剣</b>\n"
+ABOUT = ("<b>🛡️ About Sentinel🛡️剣</b>\n"
     "<i>Autonomous Community Security &amp; Management</i>\n\n"
-    "Main Ani World ke channels aur groups ko chup-chaap surakshit "
-    "aur vyavasthit rakhta hoon — bina dusre admin ke.\n\n"
+    "Main Telegram channels aur groups ko chup-chaap surakshit "
+    "aur vyavasthit rakhta hoon.\n\n"
     "<blockquote>⚡ <b>What I Do</b>\n"
     "🛡️ <b>Security</b> — captcha, anti-spam, raid guard\n"
     "🧭 <b>Management</b> — welcome, rules, notes, scheduled posts\n"
@@ -1027,7 +1010,6 @@ COMMANDS = [
     ("stats", "Group ki stats dekho"),
     ("appeal", "Ban hatane ki appeal bhejo"),
     ("connect", "PM se group chalao"),
-    ("community", "Community chain chart (Step 1-6)"),
     ("disconnect", "PM connection band karo"),
     ("ping", "Bot online hai ya nahi"),
     ("save", "Note save karo: /save naam text"),
@@ -1107,12 +1089,11 @@ COMMANDS = [
     ("gbans", "Global ban list (sirf owner)"),
     ("appeals", "Appeals dekho (sirf owner)"),
     ("dailyreport", "Aaj ki owner report (sirf owner)"),
-    ("chainpost", "Pinned chain post text (sirf owner)"),
 ]
-_OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals", "dailyreport", "chainpost"}
+_OWNER = {"panel", "backup", "gban", "ungban", "gbans", "appeals", "dailyreport"}
 _EVERYONE = {"start","help","commands","about","info","rules","id",
   "member","whois","report","dmca","notes","get","filters","locks",
-  "locktypes","stats","appeal","connect","disconnect","community","ping"}
+  "locktypes","stats","appeal","connect","disconnect","ping"}
 EVERYONE_CMDS = [c for c in COMMANDS if c[0] in _EVERYONE]
 ADMIN_CMDS = [c for c in COMMANDS if c[0] not in _EVERYONE and c[0] not in _OWNER]
 OWNER_CMDS = [c for c in COMMANDS if c[0] in _OWNER]
@@ -1153,19 +1134,16 @@ def main_keyboard():
         [_btn("☰ Help Center", "m:helpcenter"), _btn("⬢ About", "m:about")],
         [{"text": "★ Owner", "url": OWNER_URL}, _btn("✕ Cancel", "m:cancel")],
     ])
-def help_keyboard():  # purana naam, ab main menu hi hai
-    return main_keyboard()
 def back_keyboard(back=None):
     row = ([_btn("← Group Admin", "m:admin")] if back == "admin" else []) + HOME_ROW
     return _kb([row])
 def main_menu_text():
-    return ("<b>⬢ Sentinel · Ani World</b>\n"
+    return ("<b>⬢ Sentinel🛡️剣</b>\n"
         "Automated security and management for your channel and group.\n\n"
         "<blockquote>⚡ <b>Quick Start</b>\n"
         "• /secure — Enable full security\n"
-        "• /community — Ani World chats\n"
+        "• /rules — Group rules\n"
         "• /help — Commands and setup</blockquote>")
-HELP = main_menu_text()
 ADMIN_PAGES = {"admin", "manage", "security", "settings", "locks", "members", "secure",
                "logs", "raid", "approved", "blocklist", "disabled", "allowlist", "fed",
                "channel", "copyright", "scheduled"}
@@ -1261,22 +1239,8 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
         return "🛡️ Ye sirf is group ke Telegram admin (ya bot owner) ke liye hai.", back_keyboard()
     if page == "cancel":
         return "✖ Cancelled.", _kb([])
-    if page == "community":
-        rows=[[{"text":"Updates","url":"https://t.me/AniWorldUpdates"},
-               {"text":"Anime News","url":"https://t.me/AniWorld_AnimeNews"}],
-              [{"text":"Announcements","url":"https://t.me/AniWorldAnnouncements"},
-               {"text":"We Are Sword","url":GATE_URL}],
-              [{"text":"Support","url":"https://t.me/you_know_support"},
-               {"text":"Ask and Listen","url":"https://t.me/ask_and_listen"}],
-              [_btn("Rules","m:rules"),_btn("☰ Help Center","m:helpcenter")]]
-        if is_admin_user:
-            rows.append([_btn("⬢ Secure All","m:secure")])
-        if add_to_group_url():
-            rows.append([{"text":"＋ Add Sentinel to Group","url":add_to_group_url()}])
-        rows.append([_btn("← Back","m:home"),_btn("✕ Cancel","m:cancel")])
-        return community_chain_text(), _kb(rows)
     if page == "secure":
-        return card("🛡️ Secure All — Ani World Setup",[
+        return card("🛡️ Secure All — Sentinel Setup",[
             "Ek tap mein is group ki saari automation ON ho jayegi:",
             "anti-spam/link, flood, raid, captcha, locks, night/slow,",
             "copyright/piracy + media guard, clean service msgs, audit log,",
@@ -1298,7 +1262,7 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("Commands", "m:commands"), _btn("⬢ Protection", "m:protection")],
             ] + ([[_btn("© Copyright", "m:copyright"), _btn("Channel", "m:channel")],
                   [_btn("⬢ Group Admin", "m:admin")]] if is_admin_user else []) + [
-            [_btn("⌂ Community", "m:community"), _btn("Rules", "m:rules")],
+            [_btn("Rules", "m:rules")],
             HOME_ROW])
     if page == "owner" or page.startswith("owner"):
         if not OWNER_ID or uid != OWNER_ID:
@@ -1411,7 +1375,7 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("← Manage", "m:manage")] + HOME_ROW if is_admin_user else HOME_ROW])
     if page == "about":
         return about_text(), _kb([
-            [_btn("⌂ Community", "m:community"), _btn("Commands", "m:commands")],
+            [_btn("Rules", "m:rules"), _btn("Commands", "m:commands")],
             [_btn("⬢ Protection", "m:protection"), _btn("☰ Help Center", "m:helpcenter")],
             ] + ([[_btn("© Copyright", "m:copyright"), _btn("Channel", "m:channel")]]
                  if is_admin_user else []) + [HOME_ROW])
@@ -1543,8 +1507,9 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             _back_admin()])
     if page == "scheduled":
         rows = scheduled_list(conn, chat_id)
-        lines = [f"#{i} {time.strftime('%d %b %H:%M UTC', time.gmtime(d))} → {ch}: {t[:60]}"
-                 for i, ch, t, d in rows] or ["Koi scheduled post nahi. /schedule 2h text"]
+        lines = [f"#{i} {time.strftime('%d %b %H:%M UTC', time.gmtime(d))} → {ch}: "
+                 f"{'[AI HELD] ' if status == 'held' else ''}{t[:60]}"
+                 for i, ch, t, d, status, _risk in rows] or ["Koi scheduled post nahi. /schedule 2h text"]
         return card("⏰ Scheduled Channel Posts", lines +
                     ["Hatao: /unschedule id"]), _kb([
             [_btn("Channel", "m:channel")] + _back_admin()])
@@ -1562,9 +1527,9 @@ def _menu_page(page, conn, chat_id, user, is_admin_user=False):
             [_btn("Locks", "m:locks"), _btn("Channel", "m:channel")],
             _back_admin()])
     return main_menu_text(), main_keyboard()  # home / unknown page
-PAGE_PARENT = {"community": "home", "helpcenter": "home", "about": "home",
-    "owner": "home", "member": "community",
-    "profile": "community", "rules": "helpcenter", "commands": "helpcenter",
+PAGE_PARENT = {"helpcenter": "home", "about": "home",
+    "owner": "home", "member": "home",
+    "profile": "home", "rules": "helpcenter", "commands": "helpcenter",
     "protection": "helpcenter", "admin": "home", "addgroup": "home",
     "secure": "admin", "manage": "admin", "security": "admin",
     "settings": "admin", "locks": "admin", "members": "admin",
@@ -1666,21 +1631,43 @@ def sweep_captcha(conn, now=None):
             log_admin(f"Captcha timeout kick chat {chat_id} user {uid}",conn,chat_id,0,uid,"captcha-kick")
 
 def sweep_scheduled(conn, now=None):
-    """Due scheduled posts: success par hi done; fail par retry (max 3)."""
-    for post_id,chat_id,channel,text in due_scheduled(conn,now):
-        if ai_security is not None:
+    """Due posts: low publish, medium owner review, high AI hold.
+
+    Provider/AI failure never loses a post: it publishes through the existing
+    retry path. An owner-approved held post is not AI-held a second time.
+    """
+    for post_id,chat_id,channel,text,review_status in due_scheduled(conn,now):
+        if ai_security is not None and review_status != "approved" and \
+                get_setting(conn,chat_id,"ai_guard","on")=="on":
             try:
                 verdict = ai_security.assess(text)
-                if verdict["decision"] != "allow":
-                    log_admin(f"AI scheduled-post check #{post_id}: "
-                              f"{ai_security.summary_line(verdict)}",
-                              conn,chat_id,0,0,"ai-review")
-                    if OWNER_ID:
-                        send(OWNER_ID, f"⚠️ Scheduled post #{post_id} AI check: "
-                             f"{ai_security.summary_line(verdict)}. Post roka nahi gaya, review kar lo.",
-                             reply=False, reply_markup=_kb([HOME_ROW]))
             except Exception:
-                pass  # AI fail = post normal chalega
+                verdict = None  # AI fail = post normal chalega, khoyega nahi
+            if verdict and verdict["decision"] == "action":
+                summary = ai_security.summary_line(verdict)
+                set_scheduled_review(conn,post_id,"held",verdict["risk"],summary)
+                log_admin(f"AI scheduled-post HELD #{post_id}: {summary}",
+                          conn,chat_id,0,0,"ai-hold")
+                if OWNER_ID:
+                    send(OWNER_ID,
+                         f"⛔ Scheduled post #{post_id} AI high-risk par HOLD hai.\n"
+                         f"{summary}\nOwner approve kare tabhi publish hoga.",
+                         reply=False, banner="alert",
+                         reply_markup=_kb([
+                           [_btn("✅ Approve + Publish",f"m:schedok:{post_id}"),
+                            _btn("✕ Reject",f"m:schedno:{post_id}")],HOME_ROW]))
+                continue
+            if verdict and verdict["decision"] == "review":
+                summary = ai_security.summary_line(verdict)
+                set_scheduled_review(conn,post_id,"review",verdict["risk"],summary)
+                log_admin(f"AI scheduled-post review #{post_id}: {summary}",
+                          conn,chat_id,0,0,"ai-review")
+                if OWNER_ID:
+                    send(OWNER_ID,
+                         f"⚠️ Scheduled post #{post_id} AI review: {summary}. "
+                         "Medium risk hai, post publish ho raha hai.",
+                         reply=False, banner="alert",
+                         reply_markup=_kb([HOME_ROW]))
         ref=parse_channel_ref(channel)
         r=api("sendMessage",chat_id=ref,text=text,
               protect_content=get_setting(conn,chat_id,"protect","off")=="on")
@@ -1702,6 +1689,7 @@ def sweep_scheduled(conn, now=None):
             conn.commit()
             log_admin(f"Scheduled post #{post_id} -> {channel} FAIL attempt {attempts}/3",
                       conn,chat_id,0,0,"schedule")
+
 def daily_report_text(conn, now=None):
     """Owner daily summary: Amane akela owner, bots saara kaam karte hain."""
     now=int(now or time.time()); day=now-86400
@@ -1714,7 +1702,7 @@ def daily_report_text(conn, now=None):
       f"😴 Inactive members (30 din se nahi dikhe): {q('SELECT COUNT(*) FROM members WHERE last_seen<? AND status=?',now-30*86400,'member')}",
       "Sab automation chal raha hai — welcome/captcha, guard, night/slow, "
       "scheduled posts, clean join/leave, backup. Manual override: /panel buttons."]
-    return card("📋 Daily Owner Report — Ani World", lines)
+    return card("📋 Daily Owner Report — Sentinel", lines)
 def sweep_daily_report(conn, now=None):
     """Roz subah 9 baje IST ke baad ek baar owner ko summary (auto)."""
     now=int(now or time.time())
@@ -1798,7 +1786,7 @@ def _handle(msg, conn, edited=False):
         level,count=raid_guard.record_join(chat_id)
         if level=="warn":
             log_admin(f"⚠️ Raid warning chat {chat_id}: {count} joins/{RAID_WINDOW}s",conn,chat_id,0,m["id"],"raid-warn")
-            if OWNER_ID: send(OWNER_ID,f"⚠️ Ani World raid warning: chat {chat_id}, {count} joins in {RAID_WINDOW}s.",no_buttons=True,raw=True)
+            if OWNER_ID: send(OWNER_ID,f"⚠️ Sentinel raid warning: chat {chat_id}, {count} joins in {RAID_WINDOW}s.",no_buttons=True,raw=True)
         if level=="raid":
             _raid_save(conn,chat_id)
             log_admin(f"🚨 RAID MODE chat {chat_id}: {count} joins/{RAID_WINDOW}s, {RAID_MODE_SECONDS}s",conn,chat_id,0,m["id"],"raid-mode")
@@ -1808,12 +1796,12 @@ def _handle(msg, conn, edited=False):
             # approved member: captcha nahi, seedha verified (raid mein bhi)
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("⌂ Community","m:community"),_btn("Rules","m:rules")],HOME_ROW]))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("Rules","m:rules"),_btn("☰ Help Center","m:helpcenter")],HOME_ROW]))
         elif get_setting(conn,chat_id,"captcha")=="on" or raid_guard.in_raid(chat_id):
             a, b, ans = captcha()
             _captcha_save(conn, chat_id, m["id"], ans, time.time()+CAPTCHA_SECONDS)
             wtext=welcome_text(conn,chat_id,m,chat)
-            verify_kb=_kb([[_btn("Main human hoon", f"m:verify:{m['id']}")],[_btn("⌂ Community","m:community")]])
+            verify_kb=_kb([[_btn("Main human hoon", f"m:verify:{m['id']}")],[_btn("Rules","m:rules")]])
             if get_setting(conn,chat_id,"welcome")=="on":
                 send_banner(chat_id, wtext +
                      f"\nVerify: button dabao ya {a} + {b} = ? likho ({CAPTCHA_SECONDS//60} min, warna kick)",
@@ -1825,7 +1813,7 @@ def _handle(msg, conn, edited=False):
         else:
             upsert_member(conn,chat_id,m,verified=True)
             if get_setting(conn,chat_id,"welcome")=="on":
-                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("⌂ Community","m:community"),_btn("Rules","m:rules")],HOME_ROW]))
+                send_banner(chat_id, welcome_text(conn,chat_id,m,chat), reply_markup=_kb([[_btn("Rules","m:rules"),_btn("☰ Help Center","m:helpcenter")],HOME_ROW]))
     if (chat_id, uid) in pending_captcha and text.strip().isdigit():
         ans,expiry=pending_captcha[(chat_id, uid)]
         if int(text.strip()) != ans and time.time()<=expiry:
@@ -1835,7 +1823,7 @@ def _handle(msg, conn, edited=False):
         if int(text.strip()) == ans and time.time()<=expiry:
             upsert_member(conn,chat_id,user,verified=True)
             api("restrictChatMember",chat_id=chat_id,user_id=uid,permissions=FULL_PERMS)
-            send(chat_id, f"✅ Verified — verification complete, {user.get('first_name','')}! Entry officially approved — Ani World mein swagat hai.")
+            send(chat_id, f"✅ Verified — verification complete, {user.get('first_name','')}! Entry officially approved — group mein swagat hai.")
             log_admin(f"Verified chat {chat_id} user {uid}",conn,chat_id,uid,uid,"verified")
             return
     # content locks (non-admin, groups): locked type = delete
@@ -1912,10 +1900,6 @@ def _handle(msg, conn, edited=False):
         else:
             send(chat_id, "<b>🛡️ Sentinel duty par hai.</b> Security active, group safe.\n\n"
                  + main_menu_text(), reply_markup=main_keyboard())
-    elif cmd == "/community":
-        t,kb=menu_page("community",conn,chat_id,user,
-                       is_admin_user=uid==OWNER_ID or is_admin(chat_id,uid))
-        send(chat_id,t,reply_markup=kb)
     elif cmd == "/secure":
         if chat.get("type") not in ("group","supergroup") or not (uid==OWNER_ID or is_admin(chat_id,uid)):
             send(chat_id,"Admin only (group mein chalao, ya PM /connect ke baad).")
@@ -1960,7 +1944,7 @@ def _handle(msg, conn, edited=False):
             send(chat_id, "🚨 Report admin ko bhej di.")
             log_admin(f"🚨 Report chat {chat_id}: user {target} by {uid} — {reason}",conn,chat_id,uid,target,"report")
             if OWNER_ID:
-                send(OWNER_ID, f"🚨 Ani World report: chat {chat_id}, target {target}, by {uid} — {reason}",
+                send(OWNER_ID, f"🚨 Sentinel report: chat {chat_id}, target {target}, by {uid} — {reason}",
                      reply=False, reply_markup=member_keyboard(target,True,chat_id))
     elif cmd == "/dmca":
         if not target or not reply.get("message_id"):
@@ -1992,28 +1976,6 @@ def _handle(msg, conn, edited=False):
         else:
             send(chat_id, daily_report_text(conn), banner="owner",
                  reply_markup=_kb([[_btn("Owner Panel","m:owner")],HOME_ROW]))
-    elif cmd == "/chainpost":
-        if uid != OWNER_ID:
-            send(chat_id, "Owner only.")
-        else:
-            arg=(args[0].lstrip("@").lower() if args else "")
-            steps=[i for i,(e,n,u,k,b) in enumerate(ANI_CHAIN,1)
-                   if not arg or arg=="all" or arg==str(i) or arg==u.lower()]
-            if not steps:
-                send(chat_id,"Use: /chainpost (saare 6) · /chainpost 3 · /chainpost @AniWorldUpdates")
-            else:
-                send(chat_id,card("📌 Chain Pinned Posts — Ready",[
-                    "Neeche har chat ka ready pinned-post text hai.",
-                    "Copy karke usi chat mein post + pin kar do —",
-                    "member agla link dekh kar khud chain aage badhayega."]),
-                    banner="management",
-                    reply_markup=_kb([[_btn("⌂ Community","m:community")],HOME_ROW]))
-                for i in steps:
-                    e,n,u,k,b=ANI_CHAIN[i-1]
-                    nxt=ANI_CHAIN[i] if i<6 else ANI_CHAIN[0]
-                    send(chat_id,chainpost_text(i),raw=True,banner="management",
-                         reply_markup=_kb([[ {"text":f"↓ Agla: {nxt[0]} {nxt[1]}",
-                                              "url":f"https://t.me/{nxt[2]}"} ],HOME_ROW]))
     elif cmd == "/backup":
         if uid != OWNER_ID:
             send(chat_id,"Owner only.")
@@ -2339,7 +2301,7 @@ def _handle(msg, conn, edited=False):
             if chat.get("type") in ("group","supergroup"):
                 join_federation(conn, fed_id, chat_id)
             send(chat_id, card("🌐 Federation ban gayi", [
-                f"Naam: {' '.join(args) or 'Ani World Federation'}",
+                f"Naam: {' '.join(args) or 'Sentinel Federation'}",
                 f"Fed ID: `{fed_id}`",
                 "Dusre group ke admin: /joinfed " + fed_id,
                 "Fed ban sab linked groups mein lagega: /fban (reply/id)"]))
@@ -2587,7 +2549,7 @@ def _handle(msg, conn, edited=False):
                               conn,chat_id,0,uid,"ai-guard")
                     guard_strike(conn,chat_id,user,
                                  f"AI security ({','.join(verdict['categories']) or 'risk'} "
-                                 f"{verdict['risk']}/100)")
+                                 f"{verdict['risk']}/100)", allow_ban=False)
                     return
                 if verdict and verdict["decision"] == "review":
                     log_admin(f"AI review chat {chat_id} user {uid}: "
@@ -2627,7 +2589,7 @@ def handle(msg, conn, edited=False):
         return
     _handle(msg, conn, edited=edited)
 
-PAGE_CATEGORY = {"home":"home","community":"management",
+PAGE_CATEGORY = {"home":"home",
     "helpcenter":"help","commands":"help","rules":"help","about":"help","notes":"management",
     "filters":"management","members":"management","manage":"management","admin":"management",
     "settings":"management","logs":"management","approved":"security","blocklist":"security",
@@ -2691,7 +2653,7 @@ def handle_callback(cb, conn):
             upsert_member(conn,chat_id,user,verified=True)
             api("restrictChatMember",chat_id=chat_id,user_id=uid,permissions=FULL_PERMS)
             log_admin(f"Verified (button) chat {chat_id} user {uid}",conn,chat_id,uid,uid,"verified")
-            edit_menu(msg, f"✅ Verified, {user.get('first_name','')}! Ani World mein swagat hai.",
+            edit_menu(msg, f"✅ Verified, {user.get('first_name','')}! group mein swagat hai.",
                       _kb([HOME_ROW]))
         return
     # purane menu:* button bhi chalein
@@ -2741,6 +2703,37 @@ def handle_callback(cb, conn):
             page=f"ownerchat:{target_chat}"
         text,keyboard=menu_page(page,conn,eff_chat,user,is_admin_user=True)
         done(text,keyboard); return
+    if page.startswith(("schedok:","schedno:")):
+        post_id=int(page.split(":",1)[1]) if page.split(":",1)[1].isdigit() else 0
+        if not OWNER_ID or uid != OWNER_ID:
+            toast="Ye sirf owner ke liye hai."
+            done("👑 Ye sirf owner ke liye hai.",back_keyboard()); return
+        row=conn.execute(
+            "SELECT chat_id,review_status,done,ai_risk,ai_reason FROM scheduled_posts WHERE id=?",
+            (post_id,)).fetchone()
+        if not row or row[2] or row[1] != "held":
+            toast="Post held nahi hai"
+            done(card("⏰ Scheduled Post",[f"#{post_id} ab AI hold par nahi hai."]),
+                 _kb([HOME_ROW])); return
+        if page.startswith("schedok:"):
+            set_scheduled_review(conn,post_id,"approved",row[3],row[4],reviewed_by=uid)
+            conn.execute("UPDATE scheduled_posts SET due=? WHERE id=?",
+                         (int(time.time()),post_id)); conn.commit()
+            log_admin(f"AI scheduled-post #{post_id} owner approved",
+                      conn,row[0],uid,0,"ai-approve")
+            toast="Approved — publish hoga"
+            done(card("✅ Scheduled Post Approved",
+                      [f"#{post_id} agle sweep mein publish hoga."]),
+                 _kb([HOME_ROW])); return
+        set_scheduled_review(conn,post_id,"rejected",row[3],row[4],reviewed_by=uid)
+        conn.execute("UPDATE scheduled_posts SET done=1 WHERE id=?",(post_id,))
+        conn.commit()
+        log_admin(f"AI scheduled-post #{post_id} owner rejected",
+                  conn,row[0],uid,0,"ai-reject")
+        toast="Rejected — publish nahi hoga"
+        done(card("✕ Scheduled Post Rejected",
+                  [f"#{post_id} publish nahi hoga. Record safe hai."]),
+             _kb([HOME_ROW])); return
     if page.startswith("dmdel:"):
         parts=page.split(":")
         rep_chat=int(parts[1]) if len(parts)>2 and parts[1].lstrip("-").isdigit() else 0
@@ -2811,7 +2804,7 @@ def handle_callback(cb, conn):
             lines=apply_secure_preset(conn,eff_chat,uid); toast="🛡️ Secure All ON"
             done(card("🛡️ Secure All ON Ho Gaya",lines),_kb([
                 [_btn("Settings","m:settings"),_btn("⬢ Security","m:security")],
-                [_btn("⌂ Community","m:community")]+HOME_ROW])); return
+                [_btn("Rules","m:rules")]+HOME_ROW])); return
         page="secure"
     elif page.startswith(("tog:","togch:","togcr:")):
         key=page.split(":",1)[1]
@@ -2856,21 +2849,51 @@ def handle_callback(cb, conn):
     text,keyboard=menu_page(page,conn,eff_chat,user,is_admin_user=admin_user)
     done(text,keyboard)
 
+def _channel_ai_text(msg):
+    """Text/caption/link/file-name only; no author/chat identity for AI."""
+    parts=[msg.get("text","") or "", msg.get("caption","") or ""]
+    for ent in (msg.get("entities") or []) + (msg.get("caption_entities") or []):
+        if isinstance(ent,dict) and ent.get("url"):
+            parts.append(str(ent["url"]))
+    for key in ("document","video","audio","animation"):
+        name=(msg.get(key) or {}).get("file_name","")
+        if name: parts.append(str(name))
+    return " ".join(parts)[:2000]
+
 def handle_channel_post(msg, conn):
-    """Channel post audit; piracy pattern mile to owner ko alert (auto-delete nahi)."""
+    """Channel audit + copyright/duplicate/AI alert; kabhi auto-delete nahi."""
     chat=msg.get("chat") or {}; chat_id=chat.get("id")
     if not chat_id: return
     record_chat(conn, chat)
     record_audit(conn,chat_id,0,0,"channel-post","")  # post content store nahi hota
+    reasons=[]
     reason=copyright_reason_msg(msg)
+    if reason: reasons.append(f"© {reason}")
     fid=media_unique_id(msg)
     dup=record_media(conn,chat_id,fid,0,msg.get("message_id")) if fid else False
-    if (reason or dup) and OWNER_ID:
-        why=reason or "duplicate media repost"
-        send(OWNER_ID,f"© Channel alert {chat.get('title','')} ({chat_id}): {why} — post check karo.",
-             reply=False,reply_markup=_kb([
-               [_btn("Post Delete Karo",f"m:dmdel:{chat_id}:{msg.get('message_id')}")],
-               HOME_ROW]))
+    if dup: reasons.append("duplicate media repost")
+    if ai_security is not None and get_setting(conn,chat_id,"ai_guard","on")=="on":
+        try:
+            verdict=ai_security.assess(_channel_ai_text(msg))
+        except Exception:
+            verdict=None  # AI fail par copyright/duplicate guard phir bhi chalega
+        if verdict and verdict["decision"] != "allow":
+            summary=ai_security.summary_line(verdict)
+            reasons.append(summary)
+            log_admin(f"AI channel-post {verdict['decision']} chat {chat_id}: {summary}",
+                      conn,chat_id,0,0,"ai-channel")
+    if reasons:
+        why="; ".join(reasons)
+        log_admin(f"Channel alert chat {chat_id}: {why}",
+                  conn,chat_id,0,0,"channel-alert")
+        if OWNER_ID:
+            send(OWNER_ID,
+                 f"⚠️ Channel alert {chat.get('title','')} ({chat_id}): {why} — "
+                 "post check karo. AI ne auto-delete nahi kiya.",
+                 reply=False, banner="alert", reply_markup=_kb([
+                   [_btn("Post Delete Karo",f"m:dmdel:{chat_id}:{msg.get('message_id')}")],
+                   HOME_ROW]))
+
 def handle_my_chat_member(upd, conn):
     """Bot group mein admin bante hi Secure All auto ON + notice (manual override buttons)."""
     chat=upd.get("chat") or {}; chat_id=chat.get("id")
@@ -2883,7 +2906,7 @@ def handle_my_chat_member(upd, conn):
         send(chat_id,card("🛡️ Sentinel Active — Secure All ON",lines),
              reply=False,reply_markup=_kb([
                [_btn("Settings","m:settings"),_btn("⬢ Security","m:security")],
-               [_btn("⌂ Community","m:community")]+HOME_ROW]))
+               [_btn("Rules","m:rules")]+HOME_ROW]))
     elif chat.get("type")=="channel":
         record_audit(conn,chat_id,0,0,"channel-admin","Sentinel channel admin bana")
         if OWNER_ID:

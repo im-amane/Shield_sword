@@ -8,3 +8,5 @@
 6. Character — `character_bot.py` (name/details, Anime News gate)
 
 News/Support/Character: BotFather se alag bot banao, host env mein BOT_TOKEN + OWNER_ID dalo, bot ko saare 6 chats mein admin banao, file chalao.
+
+Note: Ye independent sibling bots hain. Sentinel ka Railway start command (`python -m app.main`) inhe run nahi karta; inki alag deployment/token lagti hai.

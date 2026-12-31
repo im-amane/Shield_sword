@@ -6,10 +6,13 @@ import main
 class T(unittest.TestCase):
     def test_scope_only_management_copyright_security_automation(self):
         for gone in ("anime","rank","top","giveaway","draw","join","poll",
-                     "remind","reminders","afk","photo","profile","dp"):
+                     "remind","reminders","afk","photo","profile","dp",
+                     "community","chainpost"):
             self.assertNotIn(gone, main.COMMAND_NAMES)
         for attr in ("anime_search","rank_for_xp","xp_for_message","add_xp",
-                     "parse_poll","set_afk","create_giveaway","add_reminder"):
+                     "parse_poll","set_afk","create_giveaway","add_reminder",
+                     "ANI_CHAIN","GATE_CHAT","GATE_URL","community_chain_text",
+                     "chainpost_text","MAIN_GROUP_URL","help_keyboard"):
             self.assertFalse(hasattr(main, attr), attr)
         for kept in ("post","setchannel","channel","channelstats","schedule",
                      "scheduled","unschedule","fsub","protect","copyright",
@@ -33,7 +36,7 @@ class T(unittest.TestCase):
     def test_captcha(self):
         a, b, ans = main.captcha(); self.assertEqual(a + b, ans)
     def test_rules_welcome(self):
-        self.assertIn("Ani World Rules", main.RULES)
+        self.assertIn("Group Rules", main.RULES)
         self.assertIn("copyright-free", main.WELCOME)
 
     def test_raid_guard(self):
@@ -158,7 +161,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         main.handle({"message_id": 20, "chat": {"id": -5, "type": "supergroup"},
                      "from": {"id": 1, "first_name": "Admin"},
                      "new_chat_members": [{"id": 8, "first_name": "New", "is_bot": False}]}, c)
-        self.assertIn("Welcome to Ani World, New!", photos[-1][2])
+        self.assertIn("Welcome to this group, New!", photos[-1][2])
         self.assertIn("Verify:", photos[-1][2])
         # /member -> getUserProfilePhotos largest file_id + member details
         main.handle(self.msg("/member", mid=21), c)
@@ -185,7 +188,7 @@ class CommandsProfilePhoto(unittest.TestCase):
         methods = [m for m, _ in self.calls]
         self.assertIn("answerCallbackQuery", methods)
         edits = [kw for m, kw in self.calls if m == "editMessageText"]
-        self.assertIn("Ani World Rules", edits[-1]["text"])  # same message edit
+        self.assertIn("Group Rules", edits[-1]["text"])  # same message edit
 
 class Multifunctional(unittest.TestCase):
     def setUp(self):
@@ -267,7 +270,7 @@ class Multifunctional(unittest.TestCase):
             main.handle(self.msg(cmd,uid=8,mid=20+i),c)
             self.assertIn("Unknown command",self.sent()[-1]["text"],cmd)
     def test_neat_clean_help_settings(self):
-        self.assertIn("Sentinel",main.HELP)
+        self.assertIn("Sentinel",main.main_menu_text())
         self.assertIn("/save",main.commands_text())
         for needed in ("save","filter","lock","tban","tmute","setrules","setwelcome",
                        "setgoodbye","post","schedule","copyright","fsub","dmca"):
@@ -304,8 +307,8 @@ class ShortMenuProtection(unittest.TestCase):
         self.assertEqual(rows[0][0]["url"],"https://t.me/sentinel_bot?startgroup=true")
         self.assertEqual(rows[2][1]["callback_data"],"m:cancel")
         text=main.main_menu_text()
-        for needed in ("<b>⬢ Sentinel · Ani World</b>",
-            "<blockquote>⚡ <b>Quick Start</b>","/secure","/community","/help",
+        for needed in ("<b>⬢ Sentinel🛡️剣</b>",
+            "<blockquote>⚡ <b>Quick Start</b>","/secure","/rules","/help",
             "</blockquote>"):
             self.assertIn(needed,text)
     def test_about_professional_short(self):
@@ -318,13 +321,14 @@ class ShortMenuProtection(unittest.TestCase):
         c=main.db()
         t,kb=main.menu_page("about",c,-5,{"id":7})
         labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
-        self.assertIn("⌂ Community",labels)
+        self.assertIn("Rules",labels)
         self.assertTrue(any("Back" in l for l in labels))
         self.assertTrue(any("Cancel" in l for l in labels))
         self.assertFalse(any("Entertainment" in l or l=="👥 Members" for l in labels))
-    def test_community_help_owner_cancel_pages(self):
+    def test_help_owner_cancel_pages(self):
         self.c=main.db()
-        self.cb("m:community"); self.assertIn("Community",self.edits()[-1]["text"])
+        self.cb("m:community")  # removed page purane button par home khulega
+        self.assertIn("Quick Start",self.edits()[-1]["text"])
         self.cb("m:helpcenter"); self.assertIn("Help Center",self.edits()[-1]["text"])
         self.cb("m:about"); self.assertIn("Sentinel",self.edits()[-1]["text"])
         self.cb("m:owner")  # uid 7 = owner
@@ -336,7 +340,7 @@ class ShortMenuProtection(unittest.TestCase):
     def test_submenu_edits_same_message_back_home(self):
         self.c=main.db()
         self.cb("m:rules")
-        self.assertIn("Ani World Rules",self.edits()[-1]["text"])
+        self.assertIn("Group Rules",self.edits()[-1]["text"])
         kb=self.edits()[-1]["reply_markup"]["inline_keyboard"]
         self.assertEqual([b["callback_data"] for b in kb[-1]],["m:helpcenter","m:cancel"])  # Back + Cancel
         self.assertFalse([kw for m,kw in self.calls if m=="sendMessage"])  # naya msg nahi
@@ -732,7 +736,7 @@ class InlineCleanPanels(unittest.TestCase):
         main.handle(self.msg("/menu",uid=8,mid=12),self.c)
         self.assertIn("inline_keyboard",self.sent()[-1]["reply_markup"])
         self.assertLessEqual(len(main.COMMANDS),100)  # Telegram menu limit
-        self.assertEqual(len(main.COMMANDS),100)
+        self.assertEqual(len(main.COMMANDS),98)
     def test_pm_connect_panel_buttons(self):
         main.set_connection(self.c,7,-5)
         self.cb("m:tog:antilink",chat_id=99,chat_type="private")
@@ -830,7 +834,7 @@ class ChannelCopyright(unittest.TestCase):
         main.handle(self.msg("api fail par bhi chalega",uid=10,mid=13),self.c)
         self.assertNotIn("deleteMessage",self.methods())  # fail-open
         main.handle(self.msg("/rules",uid=8,mid=14),self.c)  # command band nahi
-        self.assertIn("Ani World Rules",self.sent()[-1]["text"])
+        self.assertIn("Group Rules",self.sent()[-1]["text"])
     def test_mediaguard_dmca_and_copyright_page(self):
         main.handle(self.msg("/mediaguard on"),self.c)
         photo=[{"file_id":"x","file_unique_id":"uniq1"}]
@@ -884,46 +888,42 @@ class SecureAllCommunity(unittest.TestCase):
         self.c=main.db()
     def tearDown(self):
         main.api=self.orig_api; main.OWNER_ID=self.orig_owner; main._REPLY_CTX.clear()
-    def test_community_six_links_no_entertainment(self):
-        text,kb=main.menu_page("community",self.c,-5,{"id":9},is_admin_user=False)
+    def test_no_community_chain_or_entertainment(self):
+        text,kb=main.menu_page("home",self.c,-5,{"id":9},is_admin_user=False)
         urls=[b.get("url","") for row in kb["inline_keyboard"] for b in row]
         for u in ("AniWorldUpdates","AniWorld_AnimeNews","AniWorldAnnouncements",
                   "weare_sword","you_know_support","ask_and_listen"):
-            self.assertTrue(any(u in x for x in urls),u)
+            self.assertFalse(any(u in x for x in urls),u)
         self.assertFalse(hasattr(main,"GAME_BOT_URL"))
         self.assertFalse(hasattr(main,"MUSIC_BOT_USERNAME"))
-    def test_community_no_numbers_and_sword_gate(self):
-        text,kb=main.menu_page("community",self.c,-5,{"id":9},is_admin_user=False)
-        self.assertNotIn("Step",text); self.assertNotIn("1.",text)
-        labels=[b["text"] for r in kb["inline_keyboard"] for b in r]
-        self.assertFalse(any(t[:2] in ("1️⃣","2️⃣") for t in labels))
-        self.assertTrue(any("Cancel" in t for t in labels))
-        self.assertTrue(any(t.startswith("←") for t in labels))
-        w=main.welcome_text(self.c,-5,{"first_name":"A"},{"title":"G"})
-        self.assertIn("weare_sword",w)
-        # /start private bina join = menu khulega (soft links, force nahi)
+    def test_welcome_no_promotion_and_start_soft(self):
+        w=main.welcome_text(self.c,-5,{"first_name":"A"},{"title":"My Group"})
+        self.assertIn("Welcome to My Group, A!",w)
+        self.assertNotIn("weare_sword",w)
         main.api=lambda m,**kw:(self.calls.append((m,kw)),
             {"ok":True,"result":{"status":"left"}})[1]
         self.calls.clear()
         main.handle({"message_id":1,"text":"/start","chat":{"id":99,"type":"private"},
                      "from":{"id":99,"first_name":"A"}},self.c)
-        sent=str(self.calls)
-        self.assertIn("Quick Start",sent)
-    def test_chainpost_no_numbers(self):
-        for i in range(1,7):
-            t=main.chainpost_text(i)
-            self.assertNotIn("Step",t)
-            self.assertIn("https://t.me/weare_sword",t)
+        self.assertIn("Quick Start",str(self.calls))
+    def test_chainpost_and_community_removed(self):
         msg=lambda uid,txt: {"message_id":1,"text":txt,"chat":{"id":uid,"type":"private"},
                              "from":{"id":uid,"first_name":"A"}}
-        main.handle(msg(99,"/chainpost"),self.c)
-        self.assertFalse(any("Pinned Posts" in str(kw) for m,kw in self.calls))
+        for cmd in ("/chainpost","/community"):
+            self.calls.clear(); main.handle(msg(7,cmd),self.c)
+            self.assertIn("Unknown command",str(self.calls),cmd)
     def test_secure_preset_and_manual_override(self):
         main.apply_secure_preset(self.c,-5,7)
         for k in ("antilink","captcha","clean","night","copyright","mediaguard","protect"):
             self.assertEqual(main.get_setting(self.c,-5,k),"on",k)
         self.assertEqual(main.get_setting(self.c,-5,"slow"),"5")
-        self.assertEqual(main.channel_ref(self.c,-5),"@AniWorldUpdates")
+        self.assertEqual(main.channel_ref(self.c,-5),"")  # hardcoded channel nahi
+        orig=main.CHANNEL_ID; main.CHANNEL_ID="@configured"
+        try:
+            main.apply_secure_preset(self.c,-6,7)
+            self.assertEqual(main.channel_ref(self.c,-6),"@configured")
+        finally:
+            main.CHANNEL_ID=orig
         for kind in ("url","forward","inline","contact"):
             self.assertIn(kind,main.locked_types(self.c,-5))
         main.set_setting(self.c,-5,"night","off")  # manual override
@@ -976,7 +976,8 @@ class BannerDesign(unittest.TestCase):
             self.assertGreater(len(data),10000,cat)
         self.assertEqual(main.banner_category("© Copyright report"),"copyright")
         self.assertEqual(main.banner_category("📢 Channel panel"),"channel")
-        self.assertEqual(main.banner_category("🎮 Entertainment bots"),"entertainment")
+        self.assertNotEqual(main.banner_category("🎮 Entertainment bots"),"entertainment")
+        self.assertEqual(main.banner_category("legacy","entertainment"),"entertainment")  # asset preserved
         self.assertEqual(main.banner_category("👑 Owner panel"),"owner")
         self.assertEqual(main.banner_category("⚠️ Warn 1/3"),"alert")
         self.assertEqual(main.banner_category("🔇 Muted."),"security")
@@ -1194,7 +1195,7 @@ class MaxProtection(unittest.TestCase):
         text,kb=main.menu_page("owner",self.c,-5,{"id":7},is_admin_user=True)
         self.assertNotIn("@im_amane",text)  # username sirf Owner button link mein
     def test_no_entertainment_members_buttons_back_cancel_everywhere(self):
-        for page,adm in (("community",False),("helpcenter",False),("helpcenter",True),
+        for page,adm in (("helpcenter",False),("helpcenter",True),
                          ("admin",True),("manage",True),("about",False),
                          ("settings",True),("owner",True),("rules",False)):
             text,kb=main.menu_page(page,self.c,-5,{"id":7},is_admin_user=adm)

@@ -1,10 +1,10 @@
-# Sentinel🛡️剣 · Ani World Channel + Group Management
+# Sentinel🛡️剣 — Telegram Channel + Group Security & Management
 
-Ani World ka Telegram bot — **sirf 4 kaam**: (1) channel + group management,
+Dedicated Telegram security/management bot — **sirf 4 kaam**: (1) channel + group management,
 (2) copyright-free protection, (3) security, (4) automation. Iske bahar kuch
 nahi. Ek hi stdlib-only `main.py` — kuch install nahi karna, koi bhi free host
 chalega (Python 3.10+).
-GitHub About: `Sentinel — Ani World Telegram channel + group management, copyright guard, security and automation bot (Python, stdlib only)`
+GitHub About: `Sentinel — Telegram channel + group security, AI guard, copyright guard and automation bot (Python, stdlib only)`
 
 > `app/main.py` sirf Railway start wrapper hai (`python -m app.main`); bot
 > poora top-level `main.py` mein hai.
@@ -18,13 +18,10 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 - **Channel post**: `/post text`, media message par reply karke `/post` =
   media copy channel par. `/channel post text` bhi chalta hai.
 - **Scheduled posts**: `/schedule 2h text` ya `/schedule 18:30 text` (IST),
-  `/scheduled` list, `/unschedule id` — time par auto-post.
-- **Community chain (soft, force nahi)**: `/community` par Step 1-6 chart —
-  Updates → Anime News → Announcements → We Are Sword → You Know Support →
-  Ask and Listen, har step ka fayda + Join button. Welcome mein soft chain
-  suggestion aata hai. Owner `/chainpost` (ya `/chainpost 3`) se har chat ka
-  ready pinned-post text le sakta hai jisme agla link chain mein hota hai.
-- **Force-subscribe**: default **OFF** (chain soft hai). Owner chahe to
+  `/scheduled` list, `/unschedule id` — time par auto-post. AI low risk par
+  publish, medium par owner review alert, high risk par post **hold** hota hai;
+  owner ke Approve/Reject button ke bina held post publish nahi hota.
+- **Force-subscribe**: default **OFF**. Admin chahe to
   `/fsub on` — tab channel join kiye bina group message delete + join button
   warning (admin/approved exempt, API fail = fail-open).
 - **Group management**: welcome banner + captcha, custom rules/welcome/goodbye,
@@ -62,8 +59,12 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   ke saath. Provider fail = heuristic + rule guard waise hi chalega. High risk
   (default 75+) = delete + strike ladder, medium (45+) = admin review alert
   audit log mein, message rehta hai. AI akela kabhi ban nahi karta. Per-group
-  band karna ho to setting `ai_guard=off`. Scheduled post par bhi AI check
-  hota hai — alert aata hai, post auto-delete nahi hota.
+  band karna ho to setting `ai_guard=off`. Channel post par bhi AI
+  phishing/scam/impersonation check hota hai — owner ko explanation + delete
+  button alert jata hai, lekin AI channel post auto-delete nahi karta.
+  Scheduled post high-risk ho to owner review tak hold rehta hai. Provider
+  response strictly validate hota hai; message prompt-injection ko instruction
+  nahi mana jata, aur user/chat identity provider ko nahi jati.
 - Content locks (sticker/photo/video/forward/poll wagera types), blocklist
   words with action (`delete|warn|mute|ban`), link allowlist, approvals
   (guard/locks/captcha se chhoot).
@@ -74,34 +75,29 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   `/appeal` → owner, `/report` → owner action buttons ke saath, `/zombies`
   cleanup (Bot API poori member list nahi deta, sirf recorded members).
 
-### Ani World community (3 channel + 3 group)
-- Channels: [AniWorld Updates](https://t.me/AniWorldUpdates) ·
-  [AniWorld Anime News](https://t.me/AniWorld_AnimeNews) ·
-  [AniWorld Announcements](https://t.me/AniWorldAnnouncements)
-- Groups: [We Are Sword](https://t.me/weare_sword) ·
-  [You Know Support](https://t.me/you_know_support) ·
-  [Ask and Listen](https://t.me/ask_and_listen)
-- **🏠 Community** page par sab 6 ke real link buttons.
+### Secure All preset
 - **🛡️ Secure All** (`/secure` ya Group Admin button): ek tap mein
   anti-link/captcha/welcome/clean/night 23-7 IST/slow 5s/copyright+media
-  guard/force-subscribe (@AniWorldUpdates)/post protection ON + locks
-  (links, forwards, inline, contacts, polls, location). Bot group mein admin
+  guard/post protection ON + locks (links, forwards, inline, contacts, polls,
+  location). Force-subscribe default OFF hai. `CHANNEL_ID` env set ho to wahi
+  default channel banta hai; warna admin `/setchannel` se apna channel jodta
+  hai — kisi ek community ka channel hardcoded nahi hai. Bot group mein admin
   bante hi ye preset auto lag jata hai; har setting baad mein button/command se
-  manual badal sakte ho. Channel posts audit log mein jate hain; piracy pattern
-  ya duplicate media par owner alert **🗑️ Post Delete** button ke saath.
+  manual badal sakte ho. Channel posts audit log mein jate hain; copyright,
+  duplicate media ya AI risk par owner alert **Post Delete** button ke saath.
 
 ### 4. ⚙️ Automation
 - Night mode (IST), slow mode, clean join/leave messages, scheduled channel
   posts, auto backup (integrity-checked SQLite snapshot + rotation, owner
   `/backup` file DM mein), audit log + optional `ADMIN_LOG_CHAT_ID` channel.
-- **Ek owner, baaki sab bot**: Amane akela owner hai, dusra admin zaruri nahi —
+- **Ek owner, baaki sab bot**: configured owner ke alawa dusra admin zaruri nahi —
   welcome+CAPTCHA, rules, notes/filters auto-reply, approvals, member details,
   stats, pin/unpin sab bot sambhalta hai. **Daily owner report** roz subah
   9 baje IST ke baad auto DM (`/dailyreport` se kabhi bhi), **weekly zombie
   cleanup** auto (left/deleted records), manual override hamesha /panel buttons se.
 - **Professional banner look**: har reply — command, menu, moderation, error,
   automated notice, owner/audit report — upar category banner picture
-  (home/security/management/channel/copyright/entertainment/help/owner/
+  (home/security/management/channel/copyright/help/owner/
   welcome/alert), neeche saaf caption card + inline buttons (2 per row,
   back/home). Submenu wahi photo message par banner swap + caption edit
   karta hai. Photo fail ho to text fallback, lambi details caption ke neeche
@@ -109,21 +105,21 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
   chalta hai, isliye har reply slow nahi hota. `/start`/`/help`
   par short professional look: banner + 2-line intro + ⚡ Quick Start
   quote-block + buttons — **➕ Add Sentinel to Group** (full-width upar),
-  🏠 Community | 📝 Help Center, 👑 Owner (https://t.me/im_amane
-  khulta hai) | 🛡️ About Sentinel, ✖ Cancel (menu band).
+  📝 Help Center | 🛡️ About Sentinel, 👑 Owner (`OWNER_USERNAME` se
+  configurable) | ✖ Cancel (menu band).
   About page bhi professional quote-block style mein hai. Har page par ⬅️ Back + ✖ Cancel button. Submenu wahi message edit karta
   hai, har page par back + **🏠 Home**. **🛡️ Admin Panel**: Manage, Security,
   Settings (copyright/fsub/protect/media-guard समेत saare toggles), Locks,
   Channel, © Copyright — sab button se on/off. PM `/connect` ke baad panel
   buttons PM se group par kaam karte hain.
 - **Bot profile auto-set on startup**: name, about/description, short
-  description aur poora command menu (100 commands,
+  description aur poora command menu (98 commands,
   default/private/group/admin scopes; owner commands sirf owner chat scope mein). Bot ki apni profile photo sirf
   BotFather se lagti hai (`/setuserpic`); logo `assets_data.py` mein embedded
   hai. Welcome banner + `/about` logo photo ke saath, photo na mile to text
   fallback. Replies threaded hain.
 
-## Commands (100)
+## Commands (98)
 
 ### 👤 Sab ke liye
 | Command | Kaam |
@@ -147,7 +143,6 @@ GitHub About: `Sentinel — Ani World Telegram channel + group management, copyr
 | `/stats` | Group ki stats dekho |
 | `/appeal` | Ban hatane ki appeal bhejo |
 | `/connect` | PM se group chalao |
-| `/community` | Community chain chart (Step 1-6) |
 | `/disconnect` | PM connection band karo |
 | `/ping` | Bot online hai ya nahi |
 
@@ -250,7 +245,6 @@ hata sakta hai.
 | `/gbans` | Global ban list (sirf owner) |
 | `/appeals` | Appeals dekho (sirf owner) |
 | `/dailyreport` | Aaj ki owner report (sirf owner) |
-| `/chainpost` | Pinned chain post text (sirf owner) |
 
 ## Setup
 1. BotFather mein bot banao (`/newbot`), token lo. Group Privacy **off** karo
@@ -272,8 +266,8 @@ hata sakta hai.
 |---|---|---|---|
 | `BOT_TOKEN` | ✅ | — | BotFather token. Sirf host env mein, kabhi chat/GitHub mein nahi |
 | `OWNER_ID` | ✅ | `0` | Owner ka Telegram user ID (panel/backup/gban) |
+| `OWNER_USERNAME` | | current owner default | Owner button ka Telegram username (bina `@`) |
 | `DATABASE_PATH` | | `aniworld.sqlite3` | SQLite file (host par persistent path do, jaise `/data/aniworld.sqlite3`) |
-| `MAIN_GROUP_URL` | | — | `/about` mein main group link |
 | `ADMIN_LOG_CHAT_ID` | | — | Admin log channel/chat ID (bot wahan admin ho) |
 | `BAD_WORDS` | | — | Comma-separated bad words, jaise `word1,word2` |
 | `BOT_USERNAME` | | auto (`getMe`) | Add-to-group button ke liye; startup par khud mil jata hai |
@@ -301,12 +295,19 @@ Free permanent host only (no card). `railway.json` start command
 `python -m app.main` hai (wrapper `app/main.py`); `python3 main.py` bhi chalta hai.
 Secrets sirf host variables mein. Database ke liye persistent disk/path zaroor do,
 warna restart par members/settings reset ho jayenge — `/backup` se snapshot lete raho.
+Ek hi bot token par ek hi polling service chalao; do Railway services same repo
++ same `BOT_TOKEN` par hongi to Telegram `getUpdates` conflict hoga. Agar ek
+deployment fail aur dusri success hai, failed service ke logs mein pehle
+`BOT_TOKEN env missing`, database path permission aur duplicate service check
+karo — code ka start command `python -m app.main` verified hai.
 
 ## Files
 | File | Kaam |
 |---|---|
-| `main.py` | Poora bot (stdlib only) |
+| `main.py` | Poora Sentinel bot (stdlib only) |
+| `ai_security.py` | Hybrid heuristic + optional AI provider security layer |
 | `assets_data.py` | Embedded banner + logo + 10 category banners (base64 JPEG) |
 | `app/main.py` | Railway entry wrapper |
-| `tests/test_bot.py` | Unittest suite |
+| `tests/test_bot.py`, `tests/test_ai_security.py` | Unittest suites |
+| `bots/` | Independent sibling bots; Sentinel deployment in par depend nahi karta |
 | `.env.example` | Saare env vars, bina asli values ke |
